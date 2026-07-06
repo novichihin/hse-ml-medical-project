@@ -1,0 +1,25 @@
+# Улучшенная модель — EfficientNetV2-S (rw, MPS-дружелюбная).
+# Честный A/B против baseline: те же split, seed, разрешение (224px), batch (32),
+# число эпох (15), тот же проверенный рецепт обучения (weighted_bce, без EMA).
+# Единственное отличие-улучшение — более сильная современная архитектура
+# EfficientNetV2-S вместо DenseNet-121. TTA применяется на этапе оценки к обеим моделям.
+_base_: base.yaml
+run_name: improved_effnetv2_s
+
+model:
+  name: efficientnetv2_rw_s
+  drop_rate: 0.3
+
+data:
+  image_size: 224
+  batch_size: 32
+
+loss:
+  name: weighted_bce
+
+train:
+  epochs: 15
+  lr: 1.0e-4
+  ema: false
+  val_tta: false
+  early_stop_patience: 6

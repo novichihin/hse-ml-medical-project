@@ -1,0 +1,28 @@
+# Улучшенная модель — DenseNet-169 @ 256px.
+# Честный A/B против baseline (DenseNet-121 @ 224px): тот же split, seed,
+# тот же проверенный рецепт (weighted_bce, аугментации), обе модели обучаются
+# до своего лучшего val macro-AUROC (early stopping).
+# Улучшения (обоснованы для малой выборки, где важна генерализация, а не ёмкость):
+#   1) более глубокий backbone того же dense-семейства (169 vs 121);
+#   2) более высокое разрешение входа (256 vs 224) — важно для мелких паттернов
+#      на рентгене (узелки, инфильтраты).
+_base_: base.yaml
+run_name: improved_densenet169
+
+model:
+  name: densenet169
+  drop_rate: 0.1
+
+data:
+  image_size: 256
+  batch_size: 32
+
+loss:
+  name: weighted_bce
+
+train:
+  epochs: 20
+  lr: 1.0e-4
+  ema: false
+  val_tta: false
+  early_stop_patience: 7

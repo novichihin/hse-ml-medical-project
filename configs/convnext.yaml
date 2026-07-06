@@ -1,0 +1,23 @@
+# Улучшенная модель №1 — ConvNeXt-Tiny.
+# Честный A/B против baseline: те же split, seed, разрешение (224px), batch (32) и число эпох (15).
+# Улучшения изолированы: архитектура ConvNeXt-Tiny (vs DenseNet-121) + focal loss + EMA + TTA + аугментации.
+_base_: base.yaml
+run_name: improved_convnext_tiny
+
+model:
+  name: convnext_tiny
+  drop_rate: 0.1
+
+data:
+  image_size: 224
+  batch_size: 32
+
+loss:
+  name: focal
+
+train:
+  epochs: 15
+  lr: 8.0e-5
+  ema: true
+  val_tta: true
+  early_stop_patience: 6

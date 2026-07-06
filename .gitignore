@@ -1,0 +1,33 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+.ipynb_checkpoints/
+
+# Data (never commit raw/processed images)
+data/raw/
+data/processed/
+*.zip
+
+# Model checkpoints
+models/*.pt
+models/*.pth
+models/*.ckpt
+
+# Logs / reports artifacts
+logs/
+reports/tb/
+reports/*.csv
+reports/*.html
+reports/*ОТПРАВИТЬ*
+reports/report_template.md
+reports/slides_outline.md
+
+# Secrets
+.env
+kaggle.json
+
+# OS
+.DS_Store

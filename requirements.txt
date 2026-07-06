@@ -1,0 +1,39 @@
+# Core ML
+torch==2.2.2
+torchvision==0.17.2
+timm==0.9.16
+# gradio 4.31 требует huggingface_hub<1.0 (там есть HfFolder); timm тоже совместим
+huggingface_hub==0.25.2
+
+# Data / preprocessing
+numpy==1.26.4
+pandas==2.2.2
+opencv-python-headless==4.9.0.80
+Pillow==10.3.0
+albumentations==1.4.4
+scikit-learn==1.4.2
+
+# Interpretability
+grad-cam==1.5.0
+
+# Experiment logging
+tensorboard==2.16.2
+
+# Config / utils
+PyYAML==6.0.1
+tqdm==4.66.4
+
+# Dataset download (1.x поддерживает KAGGLE_API_TOKEN)
+kagglehub==1.0.2
+
+# Demos
+aiogram==3.5.0
+gradio==4.44.1
+# gradio 4.44 несовместим с fastapi>=0.113 / starlette>=1.0 — закрепляем рабочие версии
+fastapi==0.112.4
+starlette==0.38.6
+
+# Notebooks (EDA)
+matplotlib==3.8.4
+seaborn==0.13.2
+jupyter==1.0.0

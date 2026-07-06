@@ -1,0 +1,33 @@
+# Базовый конфиг — общие значения для всех экспериментов.
+# Конкретные конфиги наследуются через ключ `_base_: base.yaml`.
+seed: 42
+
+data:
+  image_size: 224
+  batch_size: 32
+  num_workers: 2
+  augment: true
+  weighted_sampler: false
+  images_dir: data/processed/images
+
+model:
+  pretrained: true
+  drop_rate: 0.0
+
+loss:
+  name: weighted_bce   # bce | weighted_bce | focal
+  gamma: 2.0
+  alpha: 0.25
+
+train:
+  epochs: 15
+  lr: 1.0e-4
+  weight_decay: 1.0e-4
+  warmup_frac: 0.05
+  amp: false           # включается только на CUDA
+  grad_clip: 5.0
+  accum_steps: 1
+  ema: false
+  ema_decay: 0.999
+  val_tta: false
+  early_stop_patience: 5
