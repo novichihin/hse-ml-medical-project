@@ -84,7 +84,11 @@ class Predictor:
         gradcam_img = None
         gradcam_cls = None
         if with_gradcam:
-            top_idx = int(np.argmax(probs))
+            positive_indices = np.flatnonzero(probs >= self.thresholds)
+            if positive_indices.size:
+                top_idx = int(positive_indices[np.argmax(probs[positive_indices])])
+            else:
+                top_idx = int(np.argmax(probs))
             gradcam_cls = self.class_names[top_idx]
             heatmap = compute_gradcam(self.model, self.arch, tensor, top_idx, self.device)
             gradcam_img = overlay_heatmap(_denormalize(tensor), heatmap)

@@ -56,12 +56,7 @@ def build_loss(
     focal_gamma: float = 2.0,
     focal_alpha: float = 0.25,
 ) -> nn.Module:
-    """Фабрика функций потерь.
-
-    Args:
-        name: 'bce' | 'weighted_bce' | 'focal'.
-        pos_weight: веса классов (для weighted_bce и опционально focal).
-    """
+    """Фабрика потерь: `bce`, `weighted_bce` или `focal` (с опциональным pos_weight)."""
     name = name.lower()
     if name == "bce":
         return nn.BCEWithLogitsLoss()

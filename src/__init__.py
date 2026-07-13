@@ -1,1 +1,1 @@
-"""Chest X-ray multi-label diagnosis — source package."""
+"""Пакет исходного кода: обучение, оценка и ансамбль для 14 патологий."""

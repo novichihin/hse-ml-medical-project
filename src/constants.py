@@ -46,7 +46,7 @@ CHEXNET_BASELINE_AUROC: dict[str, float] = {
 
 CHEXNET_MACRO_AUROC: float = 0.841
 
-# "Трудные" классы — на них ищем основной прирост (см. ТЗ, раздел 5).
+# Редкие/сложные классы — отдельно смотрим прирост AUROC на них.
 HARD_CLASSES: list[str] = ["Infiltration", "Pneumonia", "Nodule"]
 
 # Нормализация ImageNet (для transfer learning).

@@ -1,61 +1,52 @@
-# Диагностика патологий грудной клетки по рентгеновским снимкам
+# Классификация патологий по рентгенограммам
 
-Учебно-исследовательский проект: multi-label классификация 14 патологий органов
-грудной клетки на подвыборке **NIH ChestX-ray14** с честной методологией оценки,
-абляциями, интерпретируемостью (Grad-CAM) и демо (Telegram-бот + веб-интерфейс).
+Учебный ML-проект: многометочная классификация 14 патологий на подвыборке NIH ChestX-ray14 (patient-wise split). Baseline — DenseNet-121; далее сравнение архитектур, улучшение DenseNet-169 и ансамбль пяти готовых чекпойнтов без дообучения.
 
-> ⚠️ **Дисклеймер.** Система НЕ является медицинским изделием и НЕ предназначена
-> для постановки клинического диагноза. Все результаты носят учебный и
-> демонстрационный характер.
+> Система не является медицинским изделием и не предназначена для постановки клинического диагноза.
 
----
+## Порядок просмотра
 
-## Ключевая методологическая позиция
+| Шаг | Материал | Зачем |
+| --- | --- | --- |
+| 1 | [`reports/overview.md`](reports/overview.md) | Цель, данные, метрики, цепочка baseline → DenseNet-169 → ансамбль |
+| 2 | [`reports/scheme.md`](reports/scheme.md) | Архитектура, рисунки, состав моделей, правила |
+| 3 | [`src/ensemble.py`](src/ensemble.py) | Правила объединения моделей в коде |
+| 4 | [`reports/ensemble_showcase.md`](reports/ensemble_showcase.md) | Краткая таблица итога ансамбля |
+| 5 | [`reports/ensemble_study.md`](reports/ensemble_study.md) | Полные таблицы по методам |
 
-Обучение выполняется **локально** (Apple Silicon / MPS или CPU) на официальной
-**подвыборке** ChestX-ray14 (`nih-chest-xrays/sample`, 5606 снимков, ~4 GB).
-Поэтому проект нацелен на главный измеримый критерий из ТЗ:
+## Главные результаты (без TTA)
 
-- **Улучшенная модель статистически значимо (bootstrap-CI) превосходит
-  собственный baseline (DenseNet-121)**, обученный в идентичных условиях
-  (тот же patient-wise split, тот же seed).
+| Метрика | Baseline DenseNet-121 | DenseNet-169 | Ансамбль |
+| --- | ---: | ---: | ---: |
+| Exact-match | 31,4% | 27,1% | **35,5%** |
+| Micro-F1 | 26,0% | 23,8% | **28,6%** |
+| Macro-AUROC | 0,7304 | 0,7566 | **0,7651** |
+| Macro-F1 | 16,4% | 18,4% | **19,3%** |
 
-Абсолютный порог macro-AUROC ≥ 0.85 — это уровень *полного* датасета (112k) на
-большом GPU; конфиги написаны так, что тот же код масштабируется на полные данные
-(Kaggle/Colab) без изменений — достаточно подложить полный набор.
+Для ранжирования — усреднение вероятностей; для бинарных решений — поклассовое голосование `k из 5` (`k` на `val`).
 
----
+## Веб-демо
 
-## Структура репозитория
-
-```
-├── configs/            # YAML-конфиги экспериментов (наследование через _base_)
-├── data/               # download.py, preprocess.py (скрипты, не данные)
-├── src/
-│   ├── constants.py    # 14 классов, базовые метрики CheXNet
-│   ├── utils.py        # seed, device (MPS), загрузка конфигов
-│   ├── dataset.py      # Dataset, аугментации, pos_weight, sampler
-│   ├── split.py        # patient-wise split + проверка утечки
-│   ├── model.py        # timm-модели, EMA, target-слой для Grad-CAM
-│   ├── losses.py       # weighted BCE, focal loss
-│   ├── metrics.py      # AUROC, PR-AUC, F1/sens/spec, bootstrap-CI
-│   ├── engine.py       # цикл обучения и сбор предсказаний
-│   ├── train.py        # обучение (cosine+warmup, early stop, checkpoints)
-│   ├── evaluate.py     # оценка + сравнительные таблицы с CI
-│   ├── run_ablations.py# абляционная матрица
-│   ├── gradcam.py      # тепловые карты + разбор ошибок
-│   └── inference.py    # Predictor (общий для демо)
-├── bot/                # Telegram-бот (aiogram)
-├── webdemo/            # Веб-демо (Gradio)
-├── notebooks/          # 01_eda.ipynb
-├── reports/            # таблицы, Grad-CAM, отчёт, слайды
-├── models/             # чекпойнты
-├── run_all.sh          # полный прогон одной командой
-├── requirements.txt
-└── Dockerfile
+```bash
+source .venv/bin/activate
+python -m webdemo.app
 ```
 
----
+Открыть: `http://127.0.0.1:7861`. Первая вкладка читает сохранённые результаты; модель загружается только при диагностике произвольного снимка.
+
+```bash
+export CHECKPOINT=models/improved_densenet169.pt
+python -m webdemo.app
+```
+
+## Повторный расчёт ансамбля
+
+```bash
+source .venv/bin/activate
+python -m src.run_ensemble_study --device auto --no-tta-fallback
+```
+
+Обновляет `reports/ensemble_study.md`, `logs/ensemble_cache/ensemble_study.json`, `webdemo/data/ensemble_demo_data.json`. При наличии кэша в `logs/ensemble_cache` нейросетевой инференс не повторяется.
 
 ## Установка
 
@@ -65,134 +56,32 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-### Доступ к данным (Kaggle)
+Нужны данные в `data/processed`, разбиения в `data/splits` и чекпойнты:
 
-Датасет качается через `kagglehub`. Настройте API-токен один раз:
+- `models/improved_densenet169.pt`
+- `models/abl_densenet169_224_weighted_bce_aug1.pt`
+- `models/baseline_densenet121.pt`
+- `models/improved_effnetv2_s.pt`
+- `models/abl_densenet121_224_focal_aug1.pt`
 
-1. https://www.kaggle.com/settings → **API → Create New Token** → скачается
-   `kaggle.json`.
-2. Поместите его: `mkdir -p ~/.kaggle && mv ~/Downloads/kaggle.json ~/.kaggle/ && chmod 600 ~/.kaggle/kaggle.json`
-   (или экспортируйте `KAGGLE_USERNAME` / `KAGGLE_KEY`).
-
-Альтернатива — ручная загрузка (см. подсказку в `python -m data.download`).
-
----
-
-## Полный воспроизводимый прогон
+## Проверка
 
 ```bash
-export PYTHONPATH=$PWD
-bash run_all.sh
+source .venv/bin/activate
+python -m unittest discover -s tests -v
 ```
 
-Скрипт выполняет: загрузку → предобработку → patient-wise split → обучение
-baseline → обучение улучшенной модели → оценку с bootstrap-CI → Grad-CAM.
+## Структура
 
-### Пошагово
-
-```bash
-# 1. Данные
-python -m data.download
-python -m data.preprocess --size 256
-python -m src.split --seed 42
-
-# 2. EDA (опционально)
-jupyter notebook notebooks/01_eda.ipynb
-
-# 3. Обучение
-python -m src.train --config configs/baseline.yaml   # DenseNet-121 @224px
-python -m src.train --config configs/improved.yaml   # DenseNet-169 @256px (улучшенная)
-
-# 4. Оценка (главная таблица проекта)
-python -m src.evaluate \
-  --baseline models/baseline_densenet121.pt \
-  --improved models/improved_densenet169.pt --tta --n-boot 2000
-
-# 5. Абляции (опционально)
-python -m src.run_ablations --epochs 5
-
-# 6. Grad-CAM
-python -m src.gradcam --checkpoint models/improved_densenet169.pt
+```text
+reports/overview.md          короткий обзор проекта
+reports/scheme.md            архитектура и схемы ансамбля
+reports/figures/             PNG-рисунки схем (в т.ч. architecture_full.png)
+reports/ensemble_showcase.md краткий итог ансамбля
+reports/ensemble_study.md    полные таблицы
+src/ensemble.py              правила ансамблирования
+src/run_ensemble_study.py    расчёт и отчёт
+src/model_zoo.py             сравнение архитектур
+webdemo/app.py               Gradio-демо
+tests/                       проверки ансамбля
 ```
-
-Логи обучения: `tensorboard --logdir reports/tb`.
-
----
-
-## Демо
-
-### Telegram-бот
-
-```bash
-export BOT_TOKEN=<токен от @BotFather>
-export CHECKPOINT=models/improved_densenet169.pt   # опционально
-python -m bot.telegram_bot
-```
-
-### Веб-демо (Gradio)
-
-```bash
-export CHECKPOINT=models/improved_densenet169.pt   # опционально
-python -m webdemo.app        # http://localhost:7860
-```
-
-### Docker
-
-```bash
-docker build -t chestxray-demo .
-docker run -p 7860:7860 chestxray-demo                       # веб-демо
-docker run -e BOT_TOKEN=<token> chestxray-demo python -m bot.telegram_bot
-```
-
----
-
-## Результаты
-
-Обе модели обучены локально (Apple M4 / MPS) при идентичных условиях (тот же
-patient-wise split, `seed=42`). Оценка на тесте с TTA и bootstrap-CI (2000 ресэмплов):
-
-| Модель | macro-AUROC (test) | 95% CI |
-|---|---|---|
-| Baseline — DenseNet-121 @224px | 0.730 | [0.690, 0.768] |
-| **Improved — DenseNet-169 @256px** | **0.762** | **[0.733, 0.788]** |
-
-- **ΔmacroAUROC = +0.032**, 95% CI = **[+0.0002, +0.0643]**, p-like = 0.024
-  → улучшение **статистически значимо** (нижняя граница CI > 0). Критерий приёмки выполнен.
-- Подробности: `reports/report.md`, `reports/metrics_table.md`, Grad-CAM — `reports/gradcam/`.
-
-## Для проверяющего (без запуска кода)
-
-Оценка возможна через браузер GitHub — запускать проект не обязательно.
-
-| Материал | Путь |
-|---|---|
-| Отчёт (PDF) | [`reports/report.pdf`](reports/report.pdf) |
-| Презентация (PDF) | [`reports/slides.pdf`](reports/slides.pdf) |
-| Таблица метрик (improved vs baseline, bootstrap-CI) | [`reports/metrics_table.md`](reports/metrics_table.md) |
-| Абляции | [`reports/ablations.md`](reports/ablations.md) |
-| Grad-CAM (14 классов + ошибки) | [`reports/gradcam/`](reports/gradcam/) |
-| Скриншоты демо | [`reports/demo_preview.png`](reports/demo_preview.png), [`reports/demo_web_ui.png`](reports/demo_web_ui.png) |
-| EDA | [`notebooks/01_eda.ipynb`](notebooks/01_eda.ipynb) |
-
-Чекпойнты (`models/*.pt`) в репозиторий не включены из-за размера; воспроизведение — `bash run_all.sh` после настройки Kaggle API.
-
-## Методология оценки
-
-- **patient-wise split** (по `Patient ID`) с явной проверкой отсутствия утечки.
-- Гиперпараметры — только по валидации; тест используется однократно.
-- Фиксированный `seed`; выбор устройства MPS→CUDA→CPU.
-- Основная метрика — **macro-AUROC**; дополнительно PR-AUC и F1/чувствительность/
-  специфичность при порогах, подобранных по валидации.
-- **Бутстрэп-CI** (1000 ресэмплов) и парный бутстрэп для ΔAUROC (значимость
-  превосходства над baseline).
-
-## Технологии
-
-Python 3.11, PyTorch 2.2, timm, albumentations, scikit-learn, pytorch-grad-cam,
-TensorBoard, aiogram, Gradio.
-
-## Источники
-
-1. Rajpurkar et al. *CheXNet* (2017) — базовые per-class AUROC.
-2. Wang et al. *ChestX-ray8/14* (CVPR 2017) — датасет и официальный split.
-3. Irvin et al. *CheXpert* (AAAI 2019) — дополнительный набор.

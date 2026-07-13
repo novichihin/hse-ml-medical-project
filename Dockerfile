@@ -22,7 +22,7 @@ COPY webdemo/ ./webdemo/
 COPY configs/ ./configs/
 COPY models/ ./models/
 
-EXPOSE 7860
+EXPOSE 7861
 
 # По умолчанию запускаем веб-демо (Gradio). Для бота переопределите команду:
 #   docker run -e BOT_TOKEN=... <image> python -m bot.telegram_bot

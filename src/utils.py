@@ -31,11 +31,7 @@ def set_seed(seed: int = 42, deterministic: bool = True) -> None:
 
 
 def get_device(prefer: str = "auto") -> torch.device:
-    """Возвращает устройство: MPS (Apple Silicon) → CUDA → CPU.
-
-    Args:
-        prefer: "auto" | "mps" | "cuda" | "cpu".
-    """
+    """Выбирает устройство: `auto` (CUDA → MPS → CPU) либо явное mps/cuda/cpu."""
     if prefer == "cpu":
         return torch.device("cpu")
     if prefer in ("auto", "cuda") and torch.cuda.is_available():

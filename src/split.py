@@ -71,6 +71,7 @@ def assert_no_leakage(
 
 
 def print_distribution(name: str, df: pd.DataFrame) -> None:
+    """Кратко печатает число снимков/пациентов и топ-3 класса в сплите."""
     n_imgs = len(df)
     n_pat = df["Patient ID"].nunique()
     pos = df[PATHOLOGIES].sum().to_dict()

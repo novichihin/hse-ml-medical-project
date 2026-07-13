@@ -1,0 +1,23 @@
+%%{init: {'theme': 'neutral', 'themeVariables': {'fontFamily': 'Arial'}}}%%
+flowchart TB
+  subgraph dataLayer ["1. Данные"]
+    raw["NIH ChestX-ray14 подвыборка"] --> prep["preprocess: resize + 14 меток"]
+    prep --> split["patient-wise split: train / val / test"]
+  end
+
+  subgraph singleModels ["2. Одиночные модели"]
+    split --> zoo["Сравнение архитектур и абляции"]
+    zoo --> baseln["DenseNet-121 baseline"]
+    zoo --> best["DenseNet-169 улучшенная"]
+    zoo --> other["EfficientNetV2-S и варианты"]
+  end
+
+  subgraph ensembleLayer ["3. Ансамбль без дообучения"]
+    baseln --> pred["5 векторов вероятностей по 14 классам"]
+    best --> pred
+    other --> pred
+    pred --> meanRule["Усреднение вероятностей"]
+    pred --> voteRule["Поклассовое голосование k из 5"]
+    meanRule --> aurocOut["Ранжирование: Macro-AUROC"]
+    voteRule --> f1Out["Бинарные ответы: F1, exact-match"]
+  end

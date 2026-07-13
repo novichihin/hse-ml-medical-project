@@ -9,8 +9,11 @@ from __future__ import annotations
 
 import numpy as np
 from sklearn.metrics import (
+    accuracy_score,
     average_precision_score,
     f1_score,
+    precision_score,
+    recall_score,
     roc_auc_score,
 )
 
@@ -39,6 +42,13 @@ def macro_auroc(y_true: np.ndarray, y_score: np.ndarray) -> float:
     return float(np.mean(vals)) if vals else float("nan")
 
 
+def micro_auroc(y_true: np.ndarray, y_score: np.ndarray) -> float:
+    """Micro-AUROC по всем меткам сразу; NaN если метрика не определена."""
+    if len(np.unique(y_true.ravel())) < 2:
+        return float("nan")
+    return float(roc_auc_score(y_true, y_score, average="micro"))
+
+
 def per_class_ap(y_true: np.ndarray, y_score: np.ndarray) -> dict[str, float]:
     """PR-AUC (average precision) по каждому классу."""
     result = {}
@@ -51,8 +61,16 @@ def per_class_ap(y_true: np.ndarray, y_score: np.ndarray) -> dict[str, float]:
 
 
 def macro_ap(y_true: np.ndarray, y_score: np.ndarray) -> float:
+    """Среднее PR-AUC по классам (NaN-классы исключаются)."""
     vals = [v for v in per_class_ap(y_true, y_score).values() if not np.isnan(v)]
     return float(np.mean(vals)) if vals else float("nan")
+
+
+def micro_ap(y_true: np.ndarray, y_score: np.ndarray) -> float:
+    """Micro PR-AUC (average precision) по всем меткам сразу."""
+    if y_true.sum() == 0:
+        return float("nan")
+    return float(average_precision_score(y_true, y_score, average="micro"))
 
 
 def tune_thresholds(y_true: np.ndarray, y_score: np.ndarray) -> np.ndarray:
@@ -74,7 +92,7 @@ def tune_thresholds(y_true: np.ndarray, y_score: np.ndarray) -> np.ndarray:
 def classification_metrics(
     y_true: np.ndarray, y_score: np.ndarray, thresholds: np.ndarray
 ) -> dict[str, dict[str, float]]:
-    """F1, sensitivity (recall), specificity по классам при заданных порогах."""
+    """Precision/recall/F1/specificity по классам при заданных порогах."""
     out: dict[str, dict[str, float]] = {}
     for i, cls in enumerate(PATHOLOGIES):
         y = y_true[:, i]
@@ -83,11 +101,77 @@ def classification_metrics(
         tn = int(((pred == 0) & (y == 0)).sum())
         fp = int(((pred == 1) & (y == 0)).sum())
         fn = int(((pred == 0) & (y == 1)).sum())
+        precision = tp / (tp + fp) if (tp + fp) else 0.0
+        recall = tp / (tp + fn) if (tp + fn) else 0.0
         sens = tp / (tp + fn) if (tp + fn) else float("nan")
         spec = tn / (tn + fp) if (tn + fp) else float("nan")
         f1 = f1_score(y, pred, zero_division=0)
-        out[cls] = {"f1": float(f1), "sensitivity": sens, "specificity": spec}
+        out[cls] = {
+            "precision": float(precision),
+            "recall": float(recall),
+            "f1": float(f1),
+            "sensitivity": sens,
+            "specificity": spec,
+            "support": int(y.sum()),
+            "predicted_positive": int(pred.sum()),
+            "tp": tp,
+            "fp": fp,
+            "tn": tn,
+            "fn": fn,
+        }
     return out
+
+
+def per_class_confusion(
+    y_true: np.ndarray, y_score: np.ndarray, thresholds: np.ndarray
+) -> dict[str, dict[str, int]]:
+    """Матрица ошибок 2×2 для каждого класса multi-label задачи."""
+    y_pred = (y_score >= thresholds.reshape(1, -1)).astype(int)
+    result: dict[str, dict[str, int]] = {}
+    for i, cls in enumerate(PATHOLOGIES):
+        y = y_true[:, i]
+        pred = y_pred[:, i]
+        result[cls] = {
+            "tp": int(((pred == 1) & (y == 1)).sum()),
+            "fp": int(((pred == 1) & (y == 0)).sum()),
+            "tn": int(((pred == 0) & (y == 0)).sum()),
+            "fn": int(((pred == 0) & (y == 1)).sum()),
+        }
+    return result
+
+
+def multilabel_summary_metrics(
+    y_true: np.ndarray, y_score: np.ndarray, thresholds: np.ndarray
+) -> dict[str, float]:
+    """Сводные метрики для multi-label классификации.
+
+    `exact_match_accuracy` — доля снимков, где весь 14-мерный вектор предсказан
+    верно. `label_accuracy` — средняя точность по отдельным бинарным меткам.
+    Для несбалансированного датасета основные метрики — macro/micro F1 и AUC.
+    """
+    y_pred = (y_score >= thresholds.reshape(1, -1)).astype(int)
+    return {
+        "exact_match_accuracy": float(accuracy_score(y_true, y_pred)),
+        "label_accuracy": float((y_true == y_pred).mean()),
+        "precision_macro": float(
+            precision_score(y_true, y_pred, average="macro", zero_division=0)
+        ),
+        "precision_micro": float(
+            precision_score(y_true, y_pred, average="micro", zero_division=0)
+        ),
+        "recall_macro": float(
+            recall_score(y_true, y_pred, average="macro", zero_division=0)
+        ),
+        "recall_micro": float(
+            recall_score(y_true, y_pred, average="micro", zero_division=0)
+        ),
+        "f1_macro": float(f1_score(y_true, y_pred, average="macro", zero_division=0)),
+        "f1_micro": float(f1_score(y_true, y_pred, average="micro", zero_division=0)),
+        "auroc_macro": macro_auroc(y_true, y_score),
+        "auroc_micro": micro_auroc(y_true, y_score),
+        "pr_auc_macro": macro_ap(y_true, y_score),
+        "pr_auc_micro": micro_ap(y_true, y_score),
+    }
 
 
 def bootstrap_auroc_ci(
@@ -99,9 +183,9 @@ def bootstrap_auroc_ci(
 ) -> dict[str, tuple[float, float, float]]:
     """Бутстрэп-CI для macro-AUROC и per-class AUROC.
 
-    Returns:
-        dict со значениями (point_estimate, ci_low, ci_high) для 'macro' и
-        каждого класса.
+    Возвращает:
+        dict со значениями (точечная оценка, нижняя граница CI, верхняя граница CI)
+        для 'macro' и каждого класса.
     """
     rng = np.random.default_rng(seed)
     n = len(y_true)
@@ -141,9 +225,10 @@ def bootstrap_delta_ci(
 ) -> tuple[float, float, float, float]:
     """CI для разницы macro-AUROC (модель A − модель B) на парном бутстрэпе.
 
-    Returns:
-        (delta_point, ci_low, ci_high, p_value_like) — где p_value_like это
-        доля бутстрэп-сэмплов, где A не превзошла B (грубая оценка значимости).
+    Возвращает:
+        (точечная разница, нижняя граница CI, верхняя граница CI, p_value_like),
+        где p_value_like — доля бутстрэп-сэмплов, где A не превзошла B
+        (грубая оценка значимости).
     """
     rng = np.random.default_rng(seed)
     n = len(y_true)

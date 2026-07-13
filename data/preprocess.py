@@ -31,6 +31,7 @@ MANIFEST_PATH = RAW_DIR / "manifest.json"
 
 
 def load_manifest() -> dict:
+    """Читает data/raw/manifest.json с путями к скачанному датасету."""
     if not MANIFEST_PATH.exists():
         raise FileNotFoundError(
             f"Манифест не найден: {MANIFEST_PATH}. Сначала запустите "

@@ -23,15 +23,7 @@ def build_model(
     pretrained: bool = True,
     drop_rate: float = 0.0,
 ) -> nn.Module:
-    """Создаёт модель timm с головой на `num_classes` логитов.
-
-    Args:
-        name: имя архитектуры timm (напр., 'densenet121', 'convnext_tiny',
-            'tf_efficientnetv2_s', 'swin_tiny_patch4_window7_224').
-        num_classes: число выходов (14).
-        pretrained: инициализация весами ImageNet (transfer learning).
-        drop_rate: dropout перед классификатором.
-    """
+    """Создаёт модель timm с головой на `num_classes` логитов (например densenet121)."""
     model = timm.create_model(
         name,
         pretrained=pretrained,
