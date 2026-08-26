@@ -1,8 +1,4 @@
-# Улучшенная модель — EfficientNetV2-S (rw, MPS-дружелюбная).
-# Честный A/B против baseline: те же split, seed, разрешение (224px), batch (32),
-# число эпох (15), тот же проверенный рецепт обучения (weighted_bce, без EMA).
-# Единственное отличие-улучшение — более сильная современная архитектура
-# EfficientNetV2-S вместо DenseNet-121. TTA применяется на этапе оценки к обеим моделям.
+# EfficientNetV2-S (2021), 224 px.
 _base_: base.yaml
 run_name: improved_effnetv2_s
 

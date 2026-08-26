@@ -1,4 +1,4 @@
-"""Сравнение правил ансамбля поверх пяти готовых чекпойнтов.
+"""Сравнение правил ансамбля поверх готовых чекпойнтов.
 
 Нейросети не обучаются заново: предсказания кэшируются в logs/ensemble_cache,
 затем на массивах считаются голосование, эксперты и stacking.
@@ -9,13 +9,16 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import timm
 import torch
 from sklearn.metrics import f1_score
 
@@ -41,19 +44,32 @@ from src.utils import get_device, resolve_path
 
 DEFAULT_CHECKPOINTS = [
     "models/improved_densenet169.pt",
-    "models/abl_densenet169_224_weighted_bce_aug1.pt",
     "models/baseline_densenet121.pt",
     "models/improved_effnetv2_s.pt",
-    "models/abl_densenet121_224_focal_aug1.pt",
+    "models/modern_mambaout_femto.pt",
+    "models/modern_rapidnet_ti.pt",
+    "models/modern_pe_core_tiny.pt",
 ]
 
 DISPLAY_NAMES = {
     "improved_densenet169": "DenseNet-169, 256 px",
-    "abl_densenet169_224_weighted_bce_aug1": "DenseNet-169, 224 px",
-    "baseline_densenet121": "DenseNet-121, baseline",
+    "baseline_densenet121": "DenseNet-121, контрольная модель",
     "improved_effnetv2_s": "EfficientNetV2-S",
-    "abl_densenet121_224_focal_aug1": "DenseNet-121, focal loss",
+    "modern_mambaout_femto": "MambaOut-Femto",
+    "modern_rapidnet_ti": "RapidNet-Ti",
+    "modern_pe_core_tiny": "Meta PE-Core-T/16",
 }
+
+MODEL_YEARS = {
+    "improved_densenet169": 2017,
+    "baseline_densenet121": 2017,
+    "improved_effnetv2_s": 2021,
+    "modern_mambaout_femto": 2025,
+    "modern_rapidnet_ti": 2025,
+    "modern_pe_core_tiny": 2025,
+}
+
+CACHE_SCHEMA_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -89,6 +105,29 @@ def _split_image_indices(split: str) -> np.ndarray:
     return np.asarray(df["Image Index"].astype(str).to_list(), dtype=str)
 
 
+@lru_cache(maxsize=None)
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def _prediction_signature(checkpoint: Path, split: str) -> str:
+    split_path = resolve_path(f"data/splits/{split}.csv")
+    payload = {
+        "schema": CACHE_SCHEMA_VERSION,
+        "checkpoint": checkpoint.name,
+        "checkpoint_sha256": _sha256(checkpoint),
+        "split": split,
+        "split_sha256": _sha256(split_path),
+        "torch": torch.__version__,
+        "timm": timm.__version__,
+    }
+    return json.dumps(payload, ensure_ascii=True, sort_keys=True)
+
+
 def load_or_collect_predictions(
     checkpoint: Path,
     split: str,
@@ -102,13 +141,16 @@ def load_or_collect_predictions(
     cache_path = _cache_path(cache_dir, checkpoint, split, tta)
     image_index = _split_image_indices(split)
     checkpoint_mtime = checkpoint.stat().st_mtime_ns
+    signature = _prediction_signature(checkpoint, split)
 
     if cache_path.exists() and not refresh:
         # Кэш создаётся только этим локальным скриптом. allow_pickle нужен для
         # совместимости с первой версией кэша, где строки имели dtype=object.
         with np.load(cache_path, allow_pickle=True) as data:
             cache_matches = (
-                int(data["checkpoint_mtime_ns"]) == checkpoint_mtime
+                "cache_signature" in data.files
+                and str(data["cache_signature"].item()) == signature
+                and int(data["checkpoint_mtime_ns"]) == checkpoint_mtime
                 and np.array_equal(data["image_index"].astype(str), image_index)
             )
             if cache_matches:
@@ -136,6 +178,7 @@ def load_or_collect_predictions(
     np.savez_compressed(
         cache_path,
         checkpoint_mtime_ns=np.array(checkpoint_mtime, dtype=np.int64),
+        cache_signature=np.array(signature),
         name=np.array(name),
         arch=np.array(arch),
         image_size=np.array(image_size, dtype=np.int64),
@@ -191,6 +234,9 @@ def build_methods(
     )
     if not np.array_equal(model_thresholds, test_thresholds):
         raise ValueError("Пороги одного чекпойнта различаются между val и test.")
+    n_models = len(val_predictions)
+    if n_models < 3:
+        raise ValueError("Для исследования ансамбля нужны минимум три модели.")
 
     methods: list[StudyMethod] = []
     for model_idx, prediction in enumerate(val_predictions):
@@ -212,17 +258,33 @@ def build_methods(
     top3 = np.argsort(
         [-item["auroc_macro"] for item in single_val_metrics]
     )[:3]
+    top5 = np.argsort(
+        [-item["auroc_macro"] for item in single_val_metrics]
+    )[: min(5, n_models)]
 
     mean_val = val_scores.mean(axis=0)
     mean_test = test_scores.mean(axis=0)
     mean_thresholds = model_thresholds.mean(axis=0)
     methods.append(
         StudyMethod(
-            name="mean_probability_5",
-            description="Усреднение вероятностей пяти моделей",
+            name=f"mean_probability_{n_models}",
+            description=f"Усреднение вероятностей {n_models} моделей",
             val_score=mean_val,
             test_score=mean_test,
             thresholds=mean_thresholds,
+        )
+    )
+
+    top3_mean_val = val_scores[top3].mean(axis=0)
+    top3_mean_test = test_scores[top3].mean(axis=0)
+    top3_mean_thresholds = model_thresholds[top3].mean(axis=0)
+    methods.append(
+        StudyMethod(
+            name="mean_probability_top3",
+            description="Усреднение вероятностей трёх лучших val-моделей",
+            val_score=top3_mean_val,
+            test_score=top3_mean_test,
+            thresholds=top3_mean_thresholds,
         )
     )
 
@@ -242,21 +304,42 @@ def build_methods(
         )
     )
 
-    majority5_val, majority5_thresholds = majority_vote(
-        val_scores, model_thresholds, min_votes=3
+    strict_votes = n_models // 2 + 1
+    majority_all_val, majority_all_thresholds = majority_vote(
+        val_scores, model_thresholds, min_votes=strict_votes
     )
-    majority5_test, _ = majority_vote(
-        test_scores, model_thresholds, min_votes=3
+    majority_all_test, _ = majority_vote(
+        test_scores, model_thresholds, min_votes=strict_votes
     )
+    majority_all_name = f"majority_{strict_votes}_of_{n_models}"
     methods.append(
         StudyMethod(
-            name="majority_3_of_5",
-            description="Обычное большинство 3 из 5",
-            val_score=majority5_val,
-            test_score=majority5_test,
-            thresholds=majority5_thresholds,
+            name=majority_all_name,
+            description=f"Строгое большинство {strict_votes} из {n_models}",
+            val_score=majority_all_val,
+            test_score=majority_all_test,
+            thresholds=majority_all_thresholds,
         )
     )
+
+    majority_top5_name = None
+    if len(top5) == 5 and n_models != 5:
+        majority5_val, majority5_thresholds = majority_vote(
+            val_scores[top5], model_thresholds[top5], min_votes=3
+        )
+        majority5_test, _ = majority_vote(
+            test_scores[top5], model_thresholds[top5], min_votes=3
+        )
+        majority_top5_name = "majority_3_of_5"
+        methods.append(
+            StudyMethod(
+                name=majority_top5_name,
+                description="Большинство 3 из 5 лучших val-моделей",
+                val_score=majority5_val,
+                test_score=majority5_test,
+                thresholds=majority5_thresholds,
+            )
+        )
 
     val_votes = binary_votes(val_scores, model_thresholds)
     test_votes = binary_votes(test_scores, model_thresholds)
@@ -265,8 +348,8 @@ def build_methods(
     tuned_test, _ = apply_tuned_vote(test_votes, tuned_counts)
     methods.append(
         StudyMethod(
-            name="classwise_k_of_5",
-            description="Поклассовое правило k из 5, выбранное по val-F1",
+            name=f"classwise_k_of_{n_models}",
+            description=f"Поклассовое правило k из {n_models}, выбранное по val-F1",
             val_score=tuned_val,
             test_score=tuned_test,
             thresholds=tuned_thresholds,
@@ -298,7 +381,10 @@ def build_methods(
     methods.append(
         StudyMethod(
             name="expert_cascade",
-            description="Консенсус 4/5, при споре 2/5–3/5 решает классовый эксперт",
+            description=(
+                f"Консенсус 0–1/{n_models} или {n_models - 1}–{n_models}/{n_models}; "
+                "спор решает классовый эксперт"
+            ),
             val_score=cascade_val,
             test_score=cascade_test,
             thresholds=cascade_thresholds,
@@ -333,6 +419,11 @@ def build_methods(
         "val_votes": val_votes,
         "test_votes": test_votes,
         "top3": top3,
+        "top5": top5,
+        "n_models": n_models,
+        "majority_all_name": majority_all_name,
+        "majority_top5_name": majority_top5_name,
+        "classwise_name": f"classwise_k_of_{n_models}",
         "tuned_counts": tuned_counts,
         "expert_indices": expert_indices,
         "expert_test": expert_test,
@@ -420,11 +511,13 @@ def _find_showcase_cases(context: dict, methods: list[StudyMethod]) -> list[dict
     images = context["image_index"]
     votes = context["test_votes"]
     baseline = (methods[0].test_score >= methods[0].thresholds).astype(int)
-    majority = (votes.sum(axis=0) >= 3).astype(int)
+    top3_votes = votes[context["top3"]]
+    majority = (top3_votes.sum(axis=0) >= 2).astype(int)
     experts = (
         context["expert_test"] >= context["expert_thresholds"]
     ).astype(int)
     vote_counts = votes.sum(axis=0)
+    top3_vote_counts = top3_votes.sum(axis=0)
     rows: list[dict] = []
     seen_images: set[str] = set()
 
@@ -448,6 +541,9 @@ def _find_showcase_cases(context: dict, methods: list[StudyMethod]) -> list[dict
                     "majority": int(majority[row_idx, class_idx]),
                     "expert": int(experts[row_idx, class_idx]),
                     "votes_positive": int(vote_counts[row_idx, class_idx]),
+                    "top3_votes_positive": int(
+                        top3_vote_counts[row_idx, class_idx]
+                    ),
                 }
             )
             seen_images.add(image)
@@ -469,8 +565,12 @@ def _build_demo_payload(
     """Собирает компактные фактические данные для веб-демо."""
     baseline_name = predictions[0].name
     baseline_metrics = report_payload["test_metrics"][baseline_name]
-    mean_metrics = report_payload["test_metrics"]["mean_probability_5"]
-    vote_metrics = report_payload["test_metrics"]["classwise_k_of_5"]
+    ranking_name = report_payload["ranking_winner_selected_on_validation"]
+    decision_name = report_payload["decision_winner_selected_on_validation"]
+    mean_metrics = report_payload["test_metrics"][ranking_name]
+    vote_metrics = report_payload["test_metrics"][decision_name]
+    method_descriptions = {item.name: item.description for item in methods}
+    n_models = len(predictions)
 
     metric_specs = [
         ("Macro-AUROC", "auroc_macro", baseline_metrics, mean_metrics),
@@ -494,11 +594,9 @@ def _build_demo_payload(
                 "ensemble": ensemble_value,
                 "absolute_delta": ensemble_value - baseline_value,
                 "relative_delta": (ensemble_value - baseline_value) / baseline_value,
-                "ensemble_method": (
-                    "Усреднение вероятностей"
-                    if key == "auroc_macro"
-                    else "Поклассовое голосование"
-                ),
+                "ensemble_method": method_descriptions[
+                    ranking_name if key == "auroc_macro" else decision_name
+                ],
             }
         )
 
@@ -555,31 +653,46 @@ def _build_demo_payload(
             "evaluation_split": "test",
             "samples": int(context["y_test"].shape[0]),
             "classes": int(context["y_test"].shape[1]),
+            "model_count": n_models,
+            "top3": [predictions[int(i)].name for i in context["top3"]],
+            "top5": [predictions[int(i)].name for i in context["top5"]],
         },
         "models": [
             {
                 "name": prediction.name,
                 "display_name": DISPLAY_NAMES.get(prediction.name, prediction.name),
+                "year": MODEL_YEARS.get(prediction.name),
                 "architecture": prediction.arch,
                 "image_size": prediction.image_size,
+                "selected_top3": model_idx in set(map(int, context["top3"])),
+                "selected_top5": model_idx in set(map(int, context["top5"])),
             }
-            for prediction in predictions
+            for model_idx, prediction in enumerate(predictions)
         ],
         "methods": [
             {
                 "name": "Усреднение вероятностей",
-                "principle": "Среднее пяти непрерывных оценок для каждого класса.",
+                "principle": (
+                    f"Сравнивается среднее {n_models} моделей и трёх лучших "
+                    "val-моделей."
+                ),
                 "purpose": "Вероятностное ранжирование патологий",
             },
             {
                 "name": "Большинство",
-                "principle": "Решение принимается при совпадении 2/3 или 3/5 голосов.",
+                "principle": (
+                    f"Сравниваются 2/3{', 3/5' if n_models >= 5 else ''} "
+                    "и строгое большинство "
+                    f"{n_models // 2 + 1}/{n_models}."
+                ),
                 "purpose": "Устойчивое бинарное решение",
             },
             {
                 "name": "Поклассовое голосование",
-                "principle": "Для каждой патологии своё k из 5, выбранное по val-F1.",
-                "purpose": "Лучшее итоговое пороговое решение",
+                "principle": (
+                    f"Для каждой патологии своё k из {n_models}, выбранное по val-F1."
+                ),
+                "purpose": "Адаптация решения к отдельным патологиям",
             },
             {
                 "name": "Классовые эксперты",
@@ -593,7 +706,9 @@ def _build_demo_payload(
             },
             {
                 "name": "Logistic stacking",
-                "principle": "14 логистических моделей объединяют пять выходов.",
+                "principle": (
+                    f"14 логистических моделей объединяют {n_models} выходов."
+                ),
                 "purpose": "Обучаемое объединение готовых предсказаний",
             },
         ],
@@ -625,21 +740,26 @@ def _write_report(
     }
     baseline_name = predictions[0].name
     baseline_test = test_metrics[baseline_name]
+    control_name = "baseline_densenet121"
+    control_test = test_metrics.get(control_name, baseline_test)
     disagreement = pairwise_disagreement(context["test_votes"])
     consensus = consensus_summary(y_test, context["test_votes"])
     unique = unique_correct_counts(y_test, context["test_votes"])
     cases = _find_showcase_cases(context, methods)
+    n_models = len(predictions)
 
     lines = ["# Исследование ансамблей без повторного обучения", ""]
     lines.extend(
         [
-            "Все результаты ниже получены из пяти существующих чекпойнтов. Новое обучение",
-            "нейросетей не выполнялось. Правила ансамблей, пороги и модели-эксперты",
+            f"Исследование использует {n_models} предварительно обученных чекпойнтов. На этапе",
+            "ансамблирования нейросети не дообучаются. Правила, пороги и эксперты",
             "выбирались только по `val`; `test` использовался один раз для итоговой оценки.",
             "",
             f"- Время текущего запуска с использованием кэша: **{runtime_seconds / 60:.1f} мин**.",
             f"- Лучший метод ранжирования по val macro-AUROC: **`{ranking_winner.name}`**.",
-            f"- Лучшее пороговое голосование по val macro-F1: **`{decision_winner.name}`**.",
+            f"- Лучшее пороговое голосование по val micro-F1: **`{decision_winner.name}`**.",
+            "- DenseNet-121 (2017) используется как контрольная модель; "
+            "DenseNet-169 — предыдущая лучшая одиночная модель проекта.",
             f"- Парный bootstrap ранжирования против DenseNet-169: Δmacro-AUROC "
             f"**{auroc_delta_ci[0]:+.4f}**, 95% CI "
             f"[{auroc_delta_ci[1]:+.4f}, {auroc_delta_ci[2]:+.4f}], "
@@ -650,18 +770,35 @@ def _write_report(
             f"[{f1_delta_ci[1]:+.4f}, {f1_delta_ci[2]:+.4f}], "
             f"p-like={f1_delta_ci[3]:.3f}.",
             "",
-            "## Состав ансамбля",
+            "## Проверенные модели",
             "",
-            "| № | Чекпойнт | Вариант | Архитектура | Вход |",
-            "|---:|---|---|---|---:|",
+            "| № | Чекпойнт | Вариант | Год | Архитектура | Вход |",
+            "|---:|---|---|---:|---|---:|",
         ]
     )
     for idx, prediction in enumerate(predictions, start=1):
         lines.append(
             f"| {idx} | `{prediction.checkpoint.name}` | "
             f"{DISPLAY_NAMES.get(prediction.name, prediction.name)} | "
+            f"{MODEL_YEARS.get(prediction.name, '—')} | "
             f"`{prediction.arch}` | {prediction.image_size} |"
         )
+    top3_names = [predictions[int(i)].name for i in context["top3"]]
+    top5_names = [predictions[int(i)].name for i in context["top5"]]
+    lines.extend(
+        [
+            "",
+            "Проверены все перечисленные чекпойнты. Подмножества для отдельных "
+            "правил зафиксированы по `val`:",
+            "",
+            "- Top-3 по val macro-AUROC: "
+            + ", ".join(f"`{name}`" for name in top3_names)
+            + ".",
+            "- Top-5 по val macro-AUROC: "
+            + ", ".join(f"`{name}`" for name in top5_names)
+            + ".",
+        ]
+    )
 
     lines.extend(
         [
@@ -669,7 +806,8 @@ def _write_report(
             "## Сравнение технологий на test",
             "",
             "| Метод | Precision macro | Recall macro | F1 macro | F1 micro | "
-            "AUROC macro | PR-AUC macro | Полное совпадение | ΔAUROC | ΔF1 |",
+            "AUROC macro | PR-AUC macro | Полное совпадение | "
+            "ΔAUROC к D169 | ΔF1 к D169 |",
             "|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
         ]
     )
@@ -679,7 +817,7 @@ def _write_report(
         if item.name == ranking_winner.name:
             markers.append("лучший AUROC по val")
         if item.name == decision_winner.name:
-            markers.append("лучший F1 по val")
+            markers.append("лучший micro-F1 по val")
         marker = f" **({'; '.join(markers)})**" if markers else ""
         lines.append(
             f"| `{item.name}`{marker} | {_format(metric['precision_macro'])} | "
@@ -696,14 +834,20 @@ def _write_report(
             "",
             "## Что именно сравнивалось",
             "",
-            "- `mean_probability_5`: прежний простой вариант — среднее пяти вероятностей.",
+            f"- `mean_probability_{n_models}`: среднее вероятностей всех моделей.",
+            "- `mean_probability_top3`: среднее трёх моделей с лучшим val-AUROC.",
             "- `majority_2_of_3`: два совпавших бинарных решения из трёх лучших моделей.",
-            "- `majority_3_of_5`: обычное большинство пяти моделей.",
-            "- `classwise_k_of_5`: для каждой патологии на val выбрано своё `k`.",
+            *(
+                ["- `majority_3_of_5`: большинство пяти лучших val-моделей."]
+                if context["majority_top5_name"]
+                else []
+            ),
+            f"- `majority_{n_models // 2 + 1}_of_{n_models}`: строгое большинство всех моделей.",
+            f"- `classwise_k_of_{n_models}`: для каждой патологии на val выбрано своё `k`.",
             "- `class_experts`: для каждой патологии берётся выход лучшей val-модели.",
-            "- `expert_cascade`: при согласии 4/5 решает консенсус, при споре "
-            "2/5–3/5 — классовый эксперт.",
-            "- `logistic_stacking`: OOF-логистическая регрессия поверх пяти выходов; "
+            f"- `expert_cascade`: при согласии 0–1/{n_models} или "
+            f"{n_models - 1}–{n_models}/{n_models} решает консенсус, иначе — эксперт.",
+            f"- `logistic_stacking`: OOF-логистическая регрессия поверх {n_models} выходов; "
             "для редких классов используется безопасный fallback.",
             "",
             "## Пересечение решений моделей",
@@ -724,14 +868,37 @@ def _write_report(
             "",
             "### Надёжность большинства в зависимости от согласия",
             "",
-            "| Согласие | Число решений снимок×класс | Доля верных решений |",
-            "|---|---:|---:|",
+            "| Согласие | Решений «нет» | Решений «да» | Всего | Доля верных |",
+            "|---|---:|---:|---:|---:|",
         ]
     )
     for row in consensus:
+        tie = " (ничья)" if row.get("tie") else ""
         lines.append(
-            f"| {int(row['agreement'])}/5 | {int(row['count'])} | "
+            f"| {int(row['agreement'])}/{n_models}{tie} | "
+            f"{int(row['negative_decisions'])} | "
+            f"{int(row['positive_decisions'])} | {int(row['count'])} | "
             f"{_format(row['accuracy'])} |"
+        )
+    if n_models % 2 == 0:
+        lines.extend(
+            [
+                "",
+                "Строка с половиной голосов обозначает ничью. Строгое большинство "
+                "трактует её как отсутствие положительного решения, а экспертный "
+                "каскад передаёт такой случай классовому эксперту.",
+            ]
+        )
+    unanimous = consensus[-1]
+    if unanimous["negative_decisions"] == 0:
+        lines.extend(
+            [
+                "",
+                f"В строке {n_models}/{n_models} представлены только "
+                f"{int(unanimous['positive_decisions'])} единогласных решений «да»; "
+                "единогласных решений «нет» нет. Поэтому эту строку нельзя "
+                "интерпретировать как общую уверенность полного согласия.",
+            ]
         )
 
     lines.extend(
@@ -739,7 +906,7 @@ def _write_report(
             "",
             "### Уникальные правильные решения",
             "",
-            "Здесь учитываются решения снимок×класс, где только одна из пяти моделей",
+            f"Здесь учитываются решения снимок×класс, где только одна из {n_models} моделей",
             "дала правильный бинарный ответ.",
             "",
             "| Модель | Уникально правильных решений |",
@@ -754,7 +921,7 @@ def _write_report(
             "",
             "## Поклассовая настройка",
             "",
-            "| Патология | k из 5 | Модель-эксперт | Stacking fallback |",
+            f"| Патология | k из {n_models} | Модель-эксперт | Stacking fallback |",
             "|---|---:|---|---|",
         ]
     )
@@ -772,7 +939,7 @@ def _write_report(
             "## Показательные разногласия",
             "",
             "| Сценарий | Снимок | Класс | Истина | DenseNet-169 | "
-            "Большинство | Эксперт | Голосов «да» |",
+            "Большинство 2/3 | Эксперт | Голосов «да» в top-3 |",
             "|---|---|---|---:|---:|---:|---:|---:|",
         ]
     )
@@ -780,7 +947,7 @@ def _write_report(
         lines.append(
             f"| {row['scenario']} | `{row['image']}` | {row['class']} | "
             f"{row['truth']} | {row['densenet169']} | {row['majority']} | "
-            f"{row['expert']} | {row['votes_positive']}/5 |"
+            f"{row['expert']} | {row['top3_votes_positive']}/3 |"
         )
 
     ranking_test = test_metrics[ranking_winner.name]
@@ -795,11 +962,17 @@ def _write_report(
             "",
             f"- **Ранжирование:** `{ranking_winner.name}` получило на test "
             f"macro-AUROC **{ranking_test['auroc_macro']:.3f}** "
-            f"({ranking_test['auroc_macro'] - baseline_test['auroc_macro']:+.3f}) и "
+            f"({ranking_test['auroc_macro'] - baseline_test['auroc_macro']:+.3f} "
+            f"к DenseNet-169; "
+            f"{ranking_test['auroc_macro'] - control_test['auroc_macro']:+.3f} "
+            f"к DenseNet-121) и "
             f"PR-AUC macro **{ranking_test['pr_auc_macro']:.3f}**.",
             f"- **Пороговое решение:** `{decision_winner.name}` получило macro-F1 "
             f"**{decision_test['f1_macro']:.3f}** "
-            f"({decision_test['f1_macro'] - baseline_test['f1_macro']:+.3f}), "
+            f"({decision_test['f1_macro'] - baseline_test['f1_macro']:+.3f} "
+            f"к DenseNet-169; "
+            f"{decision_test['f1_macro'] - control_test['f1_macro']:+.3f} "
+            f"к DenseNet-121), "
             f"micro-F1 **{decision_test['f1_micro']:.3f}** и полное совпадение "
             f"**{decision_test['exact_match_accuracy']:.3f}**.",
             "",
@@ -835,6 +1008,13 @@ def _write_report(
             "n_boot": n_boot,
         },
         "target_met": target_met,
+        "models": [prediction.name for prediction in predictions],
+        "top3_selected_on_validation": [
+            predictions[int(i)].name for i in context["top3"]
+        ],
+        "top5_selected_on_validation": [
+            predictions[int(i)].name for i in context["top5"]
+        ],
         "val_metrics": val_metrics,
         "test_metrics": test_metrics,
         "tuned_vote_counts": {
@@ -858,7 +1038,7 @@ def _write_report(
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--checkpoints", nargs=5, default=DEFAULT_CHECKPOINTS)
+    parser.add_argument("--checkpoints", nargs="+", default=DEFAULT_CHECKPOINTS)
     parser.add_argument("--device", default="auto")
     parser.add_argument("--n-boot", type=int, default=2000)
     parser.add_argument("--refresh-cache", action="store_true")
@@ -867,6 +1047,12 @@ def main() -> None:
         action=argparse.BooleanOptionalAction,
         default=True,
         help="При необходимости повторить голосование top-3 с TTA",
+    )
+    parser.add_argument(
+        "--verify-pipeline",
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help="Проверить современные модели и обновить таблицу статусов",
     )
     args = parser.parse_args()
 
@@ -897,8 +1083,17 @@ def main() -> None:
         item.name: _metrics(context["y_val"], item.val_score, item.thresholds)
         for item in ensemble_candidates
     }
+    ranking_names = {
+        f"mean_probability_{context['n_models']}",
+        "mean_probability_top3",
+        "class_experts",
+        "logistic_stacking",
+    }
+    ranking_candidates = [
+        item for item in ensemble_candidates if item.name in ranking_names
+    ]
     ranking_winner = max(
-        ensemble_candidates,
+        ranking_candidates,
         key=lambda item: (
             val_candidate_metrics[item.name]["auroc_macro"],
             val_candidate_metrics[item.name]["f1_macro"],
@@ -906,16 +1101,19 @@ def main() -> None:
     )
     voting_names = {
         "majority_2_of_3",
-        "majority_3_of_5",
-        "classwise_k_of_5",
+        context["majority_all_name"],
+        context["classwise_name"],
         "expert_cascade",
     }
+    if context["majority_top5_name"]:
+        voting_names.add(context["majority_top5_name"])
     voting_candidates = [item for item in ensemble_candidates if item.name in voting_names]
     decision_winner = max(
         voting_candidates,
         key=lambda item: (
-            val_candidate_metrics[item.name]["f1_macro"],
+            val_candidate_metrics[item.name]["f1_micro"],
             val_candidate_metrics[item.name]["exact_match_accuracy"],
+            val_candidate_metrics[item.name]["f1_macro"],
         ),
     )
 
@@ -954,19 +1152,13 @@ def main() -> None:
                 val_candidate_metrics[item.name] = _metrics(
                     context["y_val"], item.val_score, item.thresholds
                 )
-            ranking_winner = max(
-                ensemble_candidates,
-                key=lambda item: (
-                    val_candidate_metrics[item.name]["auroc_macro"],
-                    val_candidate_metrics[item.name]["f1_macro"],
-                ),
-            )
             voting_candidates.extend(tta_methods)
             decision_winner = max(
                 voting_candidates,
                 key=lambda item: (
-                    val_candidate_metrics[item.name]["f1_macro"],
+                    val_candidate_metrics[item.name]["f1_micro"],
                     val_candidate_metrics[item.name]["exact_match_accuracy"],
+                    val_candidate_metrics[item.name]["f1_macro"],
                 ),
             )
 
@@ -1013,11 +1205,32 @@ def main() -> None:
         ),
         encoding="utf-8",
     )
+    required_modern = {
+        resolve_path(path)
+        for path in DEFAULT_CHECKPOINTS
+        if Path(path).stem.startswith("modern_")
+    }
+    if args.verify_pipeline and required_modern.issubset(set(checkpoints)):
+        from src.verify_models import update_report_status, verify_modern_models
+
+        verification = verify_modern_models(check_gradcam=True)
+        update_report_status(report_path, verification)
+        failed = [row for row in verification if row["errors"]]
+        if failed:
+            details = "; ".join(
+                f"{row['name']}: {', '.join(row['errors'])}" for row in failed
+            )
+            raise RuntimeError("Сквозная проверка не пройдена: " + details)
+    elif args.verify_pipeline:
+        print(
+            "[проверка] полный контроль современных моделей пропущен: "
+            "в пользовательском наборе нет всех трёх чекпойнтов 2025 года."
+        )
     print(f"[готово] {report_path}")
     print(f"[готово] {json_path}")
     print(f"[готово] {demo_data_path}")
     print(f"[лучший AUROC по val] {ranking_winner.name}")
-    print(f"[лучший F1 по val] {decision_winner.name}")
+    print(f"[лучший micro-F1 по val] {decision_winner.name}")
 
 
 if __name__ == "__main__":

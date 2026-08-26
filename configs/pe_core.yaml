@@ -1,0 +1,20 @@
+# Meta Perception Encoder Tiny (2025), 224 px.
+_base_: base.yaml
+run_name: modern_pe_core_tiny
+
+model:
+  name: vit_pe_core_tiny_patch16_384.fb
+  drop_rate: 0.0
+  kwargs:
+    img_size: 224
+
+data:
+  image_size: 224
+  batch_size: 32
+  num_workers: 0
+  mean: [0.5, 0.5, 0.5]
+  std: [0.5, 0.5, 0.5]
+
+train:
+  epochs: 8
+  early_stop_patience: 3

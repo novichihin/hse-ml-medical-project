@@ -1,0 +1,16 @@
+# RapidNet-Ti (WACV 2025), 224 px.
+_base_: base.yaml
+run_name: modern_rapidnet_ti
+
+model:
+  name: rapidnet_ti
+  drop_rate: 0.0
+
+data:
+  image_size: 224
+  batch_size: 32
+  num_workers: 0
+
+train:
+  epochs: 8
+  early_stop_patience: 3

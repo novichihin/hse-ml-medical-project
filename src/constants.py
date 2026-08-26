@@ -1,4 +1,4 @@
-"""Общие константы проекта: классы патологий и базовые метрики CheXNet."""
+"""Общие константы проекта и исторические метрики CheXNet."""
 
 from __future__ import annotations
 
@@ -25,8 +25,8 @@ NUM_CLASSES: int = len(PATHOLOGIES)
 # Метка "No Finding" в исходном CSV означает отсутствие всех 14 патологий.
 NO_FINDING_LABEL: str = "No Finding"
 
-# Базовые (целевые) значения AUROC из статьи CheXNet (Rajpurkar et al., 2017).
-# Используются как литературный эталон в сравнительных таблицах.
+# Значения AUROC из статьи CheXNet (Rajpurkar et al., 2017).
+# Используются только как историческая литературная справка.
 CHEXNET_BASELINE_AUROC: dict[str, float] = {
     "Atelectasis": 0.809,
     "Cardiomegaly": 0.925,

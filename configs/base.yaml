@@ -1,5 +1,4 @@
-# Базовый конфиг — общие значения для всех экспериментов.
-# Конкретные конфиги наследуются через ключ `_base_: base.yaml`.
+# Общие параметры экспериментов.
 seed: 42
 
 data:
@@ -15,7 +14,7 @@ model:
   drop_rate: 0.0
 
 loss:
-  name: weighted_bce   # bce | weighted_bce | focal
+  name: weighted_bce
   gamma: 2.0
   alpha: 0.25
 
@@ -24,7 +23,7 @@ train:
   lr: 1.0e-4
   weight_decay: 1.0e-4
   warmup_frac: 0.05
-  amp: false           # включается только на CUDA
+  amp: false
   grad_clip: 5.0
   accum_steps: 1
   ema: false

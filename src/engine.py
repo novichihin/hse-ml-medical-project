@@ -33,26 +33,34 @@ def train_one_epoch(
     (autocast на MPS ограничен и может ломать градиенты).
     """
     model.train()
+    if accum_steps < 1:
+        raise ValueError("accum_steps должен быть положительным.")
     meter = AverageMeter()
     amp_enabled = use_amp and device.type == "cuda"
     scaler = torch.cuda.amp.GradScaler(enabled=amp_enabled)
 
     optimizer.zero_grad(set_to_none=True)
+    loader_steps = len(loader)
     for step, (images, targets) in enumerate(tqdm(loader, desc="train", leave=False)):
         images = images.to(device, non_blocking=True)
         targets = targets.to(device, non_blocking=True)
+        group_start = (step // accum_steps) * accum_steps
+        group_size = min(accum_steps, loader_steps - group_start)
 
         if amp_enabled:
             with torch.cuda.amp.autocast():
                 logits = model(images)
-                loss = criterion(logits, targets) / accum_steps
+                raw_loss = criterion(logits, targets)
+                loss = raw_loss / group_size
             scaler.scale(loss).backward()
         else:
             logits = model(images)
-            loss = criterion(logits, targets) / accum_steps
+            raw_loss = criterion(logits, targets)
+            loss = raw_loss / group_size
             loss.backward()
 
-        if (step + 1) % accum_steps == 0:
+        group_finished = (step + 1) % accum_steps == 0 or step + 1 == loader_steps
+        if group_finished:
             if grad_clip is not None:
                 if amp_enabled:
                     scaler.unscale_(optimizer)
@@ -68,7 +76,7 @@ def train_one_epoch(
             if scheduler is not None:
                 scheduler.step()
 
-        meter.update(loss.item() * accum_steps, images.size(0))
+        meter.update(raw_loss.item(), images.size(0))
     return meter.avg
 
 

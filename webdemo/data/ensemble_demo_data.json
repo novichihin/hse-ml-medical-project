@@ -3,55 +3,92 @@
     "parameter_selection_split": "val",
     "evaluation_split": "test",
     "samples": 845,
-    "classes": 14
+    "classes": 14,
+    "model_count": 6,
+    "top3": [
+      "improved_densenet169",
+      "baseline_densenet121",
+      "improved_effnetv2_s"
+    ],
+    "top5": [
+      "improved_densenet169",
+      "baseline_densenet121",
+      "improved_effnetv2_s",
+      "modern_rapidnet_ti",
+      "modern_mambaout_femto"
+    ]
   },
   "models": [
     {
       "name": "improved_densenet169",
       "display_name": "DenseNet-169, 256 px",
+      "year": 2017,
       "architecture": "densenet169",
-      "image_size": 256
-    },
-    {
-      "name": "abl_densenet169_224_weighted_bce_aug1",
-      "display_name": "DenseNet-169, 224 px",
-      "architecture": "densenet169",
-      "image_size": 224
+      "image_size": 256,
+      "selected_top3": true,
+      "selected_top5": true
     },
     {
       "name": "baseline_densenet121",
-      "display_name": "DenseNet-121, baseline",
+      "display_name": "DenseNet-121, контрольная модель",
+      "year": 2017,
       "architecture": "densenet121",
-      "image_size": 224
+      "image_size": 224,
+      "selected_top3": true,
+      "selected_top5": true
     },
     {
       "name": "improved_effnetv2_s",
       "display_name": "EfficientNetV2-S",
+      "year": 2021,
       "architecture": "efficientnetv2_rw_s",
-      "image_size": 224
+      "image_size": 224,
+      "selected_top3": true,
+      "selected_top5": true
     },
     {
-      "name": "abl_densenet121_224_focal_aug1",
-      "display_name": "DenseNet-121, focal loss",
-      "architecture": "densenet121",
-      "image_size": 224
+      "name": "modern_mambaout_femto",
+      "display_name": "MambaOut-Femto",
+      "year": 2025,
+      "architecture": "mambaout_femto",
+      "image_size": 224,
+      "selected_top3": false,
+      "selected_top5": true
+    },
+    {
+      "name": "modern_rapidnet_ti",
+      "display_name": "RapidNet-Ti",
+      "year": 2025,
+      "architecture": "rapidnet_ti",
+      "image_size": 224,
+      "selected_top3": false,
+      "selected_top5": true
+    },
+    {
+      "name": "modern_pe_core_tiny",
+      "display_name": "Meta PE-Core-T/16",
+      "year": 2025,
+      "architecture": "vit_pe_core_tiny_patch16_384.fb",
+      "image_size": 224,
+      "selected_top3": false,
+      "selected_top5": false
     }
   ],
   "methods": [
     {
       "name": "Усреднение вероятностей",
-      "principle": "Среднее пяти непрерывных оценок для каждого класса.",
+      "principle": "Сравнивается среднее 6 моделей и трёх лучших val-моделей.",
       "purpose": "Вероятностное ранжирование патологий"
     },
     {
       "name": "Большинство",
-      "principle": "Решение принимается при совпадении 2/3 или 3/5 голосов.",
+      "principle": "Сравниваются 2/3, 3/5 и строгое большинство 4/6.",
       "purpose": "Устойчивое бинарное решение"
     },
     {
       "name": "Поклассовое голосование",
-      "principle": "Для каждой патологии своё k из 5, выбранное по val-F1.",
-      "purpose": "Лучшее итоговое пороговое решение"
+      "principle": "Для каждой патологии своё k из 6, выбранное по val-F1.",
+      "purpose": "Адаптация решения к отдельным патологиям"
     },
     {
       "name": "Классовые эксперты",
@@ -65,7 +102,7 @@
     },
     {
       "name": "Logistic stacking",
-      "principle": "14 логистических моделей объединяют пять выходов.",
+      "principle": "14 логистических моделей объединяют 6 выходов.",
       "purpose": "Обучаемое объединение готовых предсказаний"
     }
   ],
@@ -73,51 +110,68 @@
     {
       "name": "Macro-AUROC",
       "baseline": 0.7565800615582036,
-      "ensemble": 0.7650568640450235,
-      "absolute_delta": 0.008476802486819923,
-      "relative_delta": 0.011204105047867171,
-      "ensemble_method": "Усреднение вероятностей"
+      "ensemble": 0.7650749552974414,
+      "absolute_delta": 0.008494893739237841,
+      "relative_delta": 0.011228016928892238,
+      "ensemble_method": "Усреднение вероятностей трёх лучших val-моделей"
     },
     {
       "name": "Exact-match",
       "baseline": 0.2710059171597633,
-      "ensemble": 0.35502958579881655,
-      "absolute_delta": 0.08402366863905325,
-      "relative_delta": 0.31004366812227074,
-      "ensemble_method": "Поклассовое голосование"
+      "ensemble": 0.2911242603550296,
+      "absolute_delta": 0.020118343195266286,
+      "relative_delta": 0.07423580786026207,
+      "ensemble_method": "Обычное большинство 2 из 3 лучших моделей"
     },
     {
       "name": "Micro-F1",
       "baseline": 0.23825034899953468,
-      "ensemble": 0.28554641598119856,
-      "absolute_delta": 0.04729606698166389,
-      "relative_delta": 0.19851415613983533,
-      "ensemble_method": "Поклассовое голосование"
+      "ensemble": 0.2653061224489796,
+      "absolute_delta": 0.02705577344944493,
+      "relative_delta": 0.11356026785714288,
+      "ensemble_method": "Обычное большинство 2 из 3 лучших моделей"
     },
     {
       "name": "Macro-F1",
       "baseline": 0.18374762428933658,
-      "ensemble": 0.19289357909005794,
-      "absolute_delta": 0.009145954800721362,
-      "relative_delta": 0.04977454721438882,
-      "ensemble_method": "Поклассовое голосование"
+      "ensemble": 0.18516640599068143,
+      "absolute_delta": 0.0014187817013448512,
+      "relative_delta": 0.007721360789464026,
+      "ensemble_method": "Обычное большинство 2 из 3 лучших моделей"
     }
   ],
   "consensus": [
     {
       "agreement": 3,
-      "count": 1615,
-      "accuracy": 0.6229102167182663
+      "count": 1639,
+      "accuracy": 0.9328859060402684,
+      "tie": true,
+      "negative_decisions": 1639,
+      "positive_decisions": 0
     },
     {
       "agreement": 4,
-      "count": 2914,
-      "accuracy": 0.8208647906657516
+      "count": 7554,
+      "accuracy": 0.8886682552290177,
+      "tie": false,
+      "negative_decisions": 6751,
+      "positive_decisions": 803
     },
     {
       "agreement": 5,
-      "count": 7301,
-      "accuracy": 0.9434324065196549
+      "count": 2238,
+      "accuracy": 0.7846291331546024,
+      "tie": false,
+      "negative_decisions": 1686,
+      "positive_decisions": 552
+    },
+    {
+      "agreement": 6,
+      "count": 399,
+      "accuracy": 0.2756892230576441,
+      "tie": false,
+      "negative_decisions": 0,
+      "positive_decisions": 399
     }
   ],
   "showcase_cases": [
@@ -129,7 +183,8 @@
       "densenet169": 0,
       "majority": 1,
       "expert": 1,
-      "votes_positive": 4,
+      "votes_positive": 5,
+      "top3_votes_positive": 2,
       "image_path": "data/processed/images/00001483_023.png",
       "models": [
         {
@@ -140,15 +195,8 @@
           "vote": 0
         },
         {
-          "name": "abl_densenet169_224_weighted_bce_aug1",
-          "display_name": "DenseNet-169, 224 px",
-          "score": 0.8769105672836304,
-          "threshold": 0.699999988079071,
-          "vote": 1
-        },
-        {
           "name": "baseline_densenet121",
-          "display_name": "DenseNet-121, baseline",
+          "display_name": "DenseNet-121, контрольная модель",
           "score": 0.7589064240455627,
           "threshold": 0.6000000238418579,
           "vote": 1
@@ -161,16 +209,30 @@
           "vote": 1
         },
         {
-          "name": "abl_densenet121_224_focal_aug1",
-          "display_name": "DenseNet-121, focal loss",
-          "score": 0.45718830823898315,
-          "threshold": 0.3499999940395355,
+          "name": "modern_mambaout_femto",
+          "display_name": "MambaOut-Femto",
+          "score": 0.5738855600357056,
+          "threshold": 0.05000000074505806,
+          "vote": 1
+        },
+        {
+          "name": "modern_rapidnet_ti",
+          "display_name": "RapidNet-Ti",
+          "score": 0.7402310371398926,
+          "threshold": 0.6499999761581421,
+          "vote": 1
+        },
+        {
+          "name": "modern_pe_core_tiny",
+          "display_name": "Meta PE-Core-T/16",
+          "score": 0.49953493475914,
+          "threshold": 0.05000000074505806,
           "vote": 1
         }
       ],
       "expert_model": "baseline_densenet121",
-      "expert_display_name": "DenseNet-121, baseline",
-      "classwise_k": 3,
+      "expert_display_name": "DenseNet-121, контрольная модель",
+      "classwise_k": 5,
       "classwise_vote": 1
     },
     {
@@ -181,7 +243,8 @@
       "densenet169": 0,
       "majority": 1,
       "expert": 1,
-      "votes_positive": 3,
+      "votes_positive": 4,
+      "top3_votes_positive": 2,
       "image_path": "data/processed/images/00003867_010.png",
       "models": [
         {
@@ -192,15 +255,8 @@
           "vote": 0
         },
         {
-          "name": "abl_densenet169_224_weighted_bce_aug1",
-          "display_name": "DenseNet-169, 224 px",
-          "score": 0.6510990858078003,
-          "threshold": 0.699999988079071,
-          "vote": 0
-        },
-        {
           "name": "baseline_densenet121",
-          "display_name": "DenseNet-121, baseline",
+          "display_name": "DenseNet-121, контрольная модель",
           "score": 0.6227848529815674,
           "threshold": 0.6000000238418579,
           "vote": 1
@@ -213,17 +269,31 @@
           "vote": 1
         },
         {
-          "name": "abl_densenet121_224_focal_aug1",
-          "display_name": "DenseNet-121, focal loss",
-          "score": 0.4150494635105133,
-          "threshold": 0.3499999940395355,
+          "name": "modern_mambaout_femto",
+          "display_name": "MambaOut-Femto",
+          "score": 0.5911571979522705,
+          "threshold": 0.05000000074505806,
+          "vote": 1
+        },
+        {
+          "name": "modern_rapidnet_ti",
+          "display_name": "RapidNet-Ti",
+          "score": 0.6216021776199341,
+          "threshold": 0.6499999761581421,
+          "vote": 0
+        },
+        {
+          "name": "modern_pe_core_tiny",
+          "display_name": "Meta PE-Core-T/16",
+          "score": 0.499653697013855,
+          "threshold": 0.05000000074505806,
           "vote": 1
         }
       ],
       "expert_model": "baseline_densenet121",
-      "expert_display_name": "DenseNet-121, baseline",
-      "classwise_k": 3,
-      "classwise_vote": 1
+      "expert_display_name": "DenseNet-121, контрольная модель",
+      "classwise_k": 5,
+      "classwise_vote": 0
     },
     {
       "scenario": "Большинство исправило DenseNet-169",
@@ -233,7 +303,8 @@
       "densenet169": 0,
       "majority": 1,
       "expert": 0,
-      "votes_positive": 4,
+      "votes_positive": 5,
+      "top3_votes_positive": 2,
       "image_path": "data/processed/images/00004402_006.png",
       "models": [
         {
@@ -244,15 +315,8 @@
           "vote": 0
         },
         {
-          "name": "abl_densenet169_224_weighted_bce_aug1",
-          "display_name": "DenseNet-169, 224 px",
-          "score": 0.730918824672699,
-          "threshold": 0.6000000238418579,
-          "vote": 1
-        },
-        {
           "name": "baseline_densenet121",
-          "display_name": "DenseNet-121, baseline",
+          "display_name": "DenseNet-121, контрольная модель",
           "score": 0.8238711357116699,
           "threshold": 0.6499999761581421,
           "vote": 1
@@ -265,16 +329,90 @@
           "vote": 1
         },
         {
-          "name": "abl_densenet121_224_focal_aug1",
-          "display_name": "DenseNet-121, focal loss",
-          "score": 0.417720764875412,
+          "name": "modern_mambaout_femto",
+          "display_name": "MambaOut-Femto",
+          "score": 0.4955192804336548,
+          "threshold": 0.05000000074505806,
+          "vote": 1
+        },
+        {
+          "name": "modern_rapidnet_ti",
+          "display_name": "RapidNet-Ti",
+          "score": 0.8341228365898132,
           "threshold": 0.4000000059604645,
+          "vote": 1
+        },
+        {
+          "name": "modern_pe_core_tiny",
+          "display_name": "Meta PE-Core-T/16",
+          "score": 0.5009445548057556,
+          "threshold": 0.05000000074505806,
           "vote": 1
         }
       ],
       "expert_model": "improved_densenet169",
       "expert_display_name": "DenseNet-169, 256 px",
-      "classwise_k": 3,
+      "classwise_k": 5,
+      "classwise_vote": 1
+    },
+    {
+      "scenario": "Эксперт исправил большинство",
+      "image": "00001075_004.png",
+      "class": "Mass",
+      "truth": 1,
+      "densenet169": 1,
+      "majority": 0,
+      "expert": 1,
+      "votes_positive": 4,
+      "top3_votes_positive": 1,
+      "image_path": "data/processed/images/00001075_004.png",
+      "models": [
+        {
+          "name": "improved_densenet169",
+          "display_name": "DenseNet-169, 256 px",
+          "score": 0.7700995802879333,
+          "threshold": 0.75,
+          "vote": 1
+        },
+        {
+          "name": "baseline_densenet121",
+          "display_name": "DenseNet-121, контрольная модель",
+          "score": 0.16202300786972046,
+          "threshold": 0.6499999761581421,
+          "vote": 0
+        },
+        {
+          "name": "improved_effnetv2_s",
+          "display_name": "EfficientNetV2-S",
+          "score": 0.5720885992050171,
+          "threshold": 0.800000011920929,
+          "vote": 0
+        },
+        {
+          "name": "modern_mambaout_femto",
+          "display_name": "MambaOut-Femto",
+          "score": 0.5410571694374084,
+          "threshold": 0.44999998807907104,
+          "vote": 1
+        },
+        {
+          "name": "modern_rapidnet_ti",
+          "display_name": "RapidNet-Ti",
+          "score": 0.6824738383293152,
+          "threshold": 0.6499999761581421,
+          "vote": 1
+        },
+        {
+          "name": "modern_pe_core_tiny",
+          "display_name": "Meta PE-Core-T/16",
+          "score": 0.4980940520763397,
+          "threshold": 0.05000000074505806,
+          "vote": 1
+        }
+      ],
+      "expert_model": "improved_densenet169",
+      "expert_display_name": "DenseNet-169, 256 px",
+      "classwise_k": 4,
       "classwise_vote": 1
     },
     {
@@ -285,7 +423,8 @@
       "densenet169": 0,
       "majority": 0,
       "expert": 1,
-      "votes_positive": 2,
+      "votes_positive": 3,
+      "top3_votes_positive": 1,
       "image_path": "data/processed/images/00001946_003.png",
       "models": [
         {
@@ -296,15 +435,8 @@
           "vote": 0
         },
         {
-          "name": "abl_densenet169_224_weighted_bce_aug1",
-          "display_name": "DenseNet-169, 224 px",
-          "score": 0.5633853077888489,
-          "threshold": 0.699999988079071,
-          "vote": 0
-        },
-        {
           "name": "baseline_densenet121",
-          "display_name": "DenseNet-121, baseline",
+          "display_name": "DenseNet-121, контрольная модель",
           "score": 0.45801615715026855,
           "threshold": 0.6000000238418579,
           "vote": 0
@@ -317,68 +449,30 @@
           "vote": 1
         },
         {
-          "name": "abl_densenet121_224_focal_aug1",
-          "display_name": "DenseNet-121, focal loss",
-          "score": 0.5159038305282593,
-          "threshold": 0.5,
+          "name": "modern_mambaout_femto",
+          "display_name": "MambaOut-Femto",
+          "score": 0.5237621068954468,
+          "threshold": 0.05000000074505806,
+          "vote": 1
+        },
+        {
+          "name": "modern_rapidnet_ti",
+          "display_name": "RapidNet-Ti",
+          "score": 0.3969089984893799,
+          "threshold": 0.75,
+          "vote": 0
+        },
+        {
+          "name": "modern_pe_core_tiny",
+          "display_name": "Meta PE-Core-T/16",
+          "score": 0.5000759363174438,
+          "threshold": 0.05000000074505806,
           "vote": 1
         }
       ],
       "expert_model": "improved_effnetv2_s",
       "expert_display_name": "EfficientNetV2-S",
-      "classwise_k": 4,
-      "classwise_vote": 0
-    },
-    {
-      "scenario": "Эксперт исправил большинство",
-      "image": "00002278_000.png",
-      "class": "Cardiomegaly",
-      "truth": 1,
-      "densenet169": 1,
-      "majority": 0,
-      "expert": 1,
-      "votes_positive": 2,
-      "image_path": "data/processed/images/00002278_000.png",
-      "models": [
-        {
-          "name": "improved_densenet169",
-          "display_name": "DenseNet-169, 256 px",
-          "score": 0.8781017661094666,
-          "threshold": 0.550000011920929,
-          "vote": 1
-        },
-        {
-          "name": "abl_densenet169_224_weighted_bce_aug1",
-          "display_name": "DenseNet-169, 224 px",
-          "score": 0.6329209804534912,
-          "threshold": 0.6499999761581421,
-          "vote": 0
-        },
-        {
-          "name": "baseline_densenet121",
-          "display_name": "DenseNet-121, baseline",
-          "score": 0.7182369232177734,
-          "threshold": 0.5,
-          "vote": 1
-        },
-        {
-          "name": "improved_effnetv2_s",
-          "display_name": "EfficientNetV2-S",
-          "score": 0.17562706768512726,
-          "threshold": 0.75,
-          "vote": 0
-        },
-        {
-          "name": "abl_densenet121_224_focal_aug1",
-          "display_name": "DenseNet-121, focal loss",
-          "score": 0.2680146396160126,
-          "threshold": 0.4000000059604645,
-          "vote": 0
-        }
-      ],
-      "expert_model": "improved_densenet169",
-      "expert_display_name": "DenseNet-169, 256 px",
-      "classwise_k": 3,
+      "classwise_k": 5,
       "classwise_vote": 0
     }
   ]

@@ -29,7 +29,7 @@ from src.utils import (
     resolve_path,
     set_seed,
 )
-from src.constants import HARD_CLASSES, PATHOLOGIES
+from src.constants import HARD_CLASSES, IMAGENET_MEAN, IMAGENET_STD, PATHOLOGIES
 import pandas as pd
 
 
@@ -63,6 +63,7 @@ def run_training(cfg: dict, device: str = "auto") -> tuple[Path, float]:
         model_cfg["name"],
         pretrained=model_cfg.get("pretrained", True),
         drop_rate=model_cfg.get("drop_rate", 0.0),
+        model_kwargs=model_cfg.get("kwargs"),
     ).to(device)
     print(f"[model] {model_cfg['name']} | параметров: {count_parameters(model):,}")
 
@@ -139,9 +140,15 @@ def run_training(cfg: dict, device: str = "auto") -> tuple[Path, float]:
             torch.save(
                 {
                     "model_state": eval_model.state_dict(),
+                    "run_name": run_name,
                     "arch": model_cfg["name"],
+                    "model_kwargs": dict(model_cfg.get("kwargs", {})),
                     "num_classes": len(PATHOLOGIES),
                     "image_size": cfg["data"]["image_size"],
+                    "normalization": {
+                        "mean": list(cfg["data"].get("mean", IMAGENET_MEAN)),
+                        "std": list(cfg["data"].get("std", IMAGENET_STD)),
+                    },
                     "class_names": PATHOLOGIES,
                     "thresholds": thresholds.tolist(),
                     "val_macro_auroc": best_auroc,

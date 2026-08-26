@@ -3,13 +3,13 @@
 - per-class + macro AUROC с бутстрэп-CI (95%);
 - PR-AUC (average precision);
 - F1 / sensitivity / specificity при порогах, подобранных по валидации;
-- сравнительная таблица: улучшенная модель vs собственный baseline vs
-  литература (CheXNet), включая ΔAUROC с CI и оценкой значимости.
+- сравнительная таблица: контрольная и улучшенная модели, справка CheXNet,
+  ΔAUROC с доверительным интервалом.
 
 Использование:
-    # одиночная модель
+    # Одиночная модель.
     python -m src.evaluate --checkpoint models/baseline_densenet121.pt
-    # сравнение baseline vs improved (главная таблица проекта)
+    # Сравнение контрольной и улучшенной моделей.
     python -m src.evaluate --baseline models/baseline_densenet121.pt \\
         --improved models/improved_densenet169.pt --tta --n-boot 2000
 """
@@ -29,6 +29,8 @@ from src.constants import (
     CHEXNET_BASELINE_AUROC,
     CHEXNET_MACRO_AUROC,
     HARD_CLASSES,
+    IMAGENET_MEAN,
+    IMAGENET_STD,
     PATHOLOGIES,
 )
 from src.dataset import ChestXrayDataset, build_transforms
@@ -43,7 +45,6 @@ from src.metrics import (
     per_class_ap,
     per_class_auroc,
     per_class_confusion,
-    tune_thresholds,
 )
 from src.model import build_model
 from src.utils import get_device, resolve_path
@@ -124,16 +125,31 @@ def _write_per_class_artifacts(
 def load_checkpoint(path: str | Path, device: torch.device):
     """Загружает чекпойнт и восстанавливает модель."""
     ckpt = torch.load(path, map_location=device, weights_only=False)
-    model = build_model(ckpt["arch"], num_classes=ckpt["num_classes"], pretrained=False)
+    model = build_model(
+        ckpt["arch"],
+        num_classes=ckpt["num_classes"],
+        pretrained=False,
+        model_kwargs=ckpt.get("model_kwargs"),
+    )
     model.load_state_dict(ckpt["model_state"])
     model.to(device).eval()
     return model, ckpt
 
 
-def build_eval_loader(image_size: int, batch_size: int, split: str) -> DataLoader:
+def build_eval_loader(
+    image_size: int,
+    batch_size: int,
+    split: str,
+    mean=IMAGENET_MEAN,
+    std=IMAGENET_STD,
+) -> DataLoader:
     df = pd.read_csv(resolve_path(f"data/splits/{split}.csv"))
     images_dir = resolve_path("data/processed/images")
-    ds = ChestXrayDataset(df, images_dir, build_transforms(image_size, train=False))
+    ds = ChestXrayDataset(
+        df,
+        images_dir,
+        build_transforms(image_size, train=False, mean=mean, std=std),
+    )
     return DataLoader(ds, batch_size=batch_size, shuffle=False, num_workers=0)
 
 
@@ -143,7 +159,14 @@ def get_scores(
     """Возвращает (y_true, y_score, ckpt) для указанного чекпойнта и сплита."""
     model, ckpt = load_checkpoint(ckpt_path, device)
     image_size = ckpt["image_size"]
-    loader = build_eval_loader(image_size, batch_size=32, split=split)
+    normalization = ckpt.get("normalization", {})
+    loader = build_eval_loader(
+        image_size,
+        batch_size=32,
+        split=split,
+        mean=normalization.get("mean", IMAGENET_MEAN),
+        std=normalization.get("std", IMAGENET_STD),
+    )
     y_true, y_score = collect_predictions(model, loader, device, tta=tta)
     return y_true, y_score, ckpt
 
@@ -277,7 +300,7 @@ def compare_models(
     tta: bool,
     n_boot: int,
 ) -> None:
-    """Строит главную сравнительную таблицу improved vs baseline vs CheXNet."""
+    """Сравнивает контрольную и улучшенную модели со справкой CheXNet."""
     yt_b, ys_b, ckpt_b = get_scores(baseline_ckpt, device, split, tta)
     yt_i, ys_i, ckpt_i = get_scores(improved_ckpt, device, split, tta)
     # y_true идентичен (тот же test.csv, shuffle=False).
@@ -327,7 +350,7 @@ def compare_models(
         )
     lines.append("")
     lines.append("## AUROC по классам")
-    lines.append("| Класс | CheXNet | Baseline (AUROC) | Улучшенная модель (AUROC) | Δ (улучшенная−baseline) |")
+    lines.append("| Класс | CheXNet (2017, справка) | Контрольная модель (AUROC) | Улучшенная модель (AUROC) | Δ |")
     lines.append("|---|---|---|---|---|")
     for cls in PATHOLOGIES:
         b = ci_b[cls][0]

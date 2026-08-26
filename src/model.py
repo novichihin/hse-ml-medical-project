@@ -1,12 +1,4 @@
-"""Построение моделей через timm для multi-label классификации (14 сигмоид).
-
-- baseline: densenet121 (эталон CheXNet).
-- improved: convnext_tiny, tf_efficientnetv2_s и др. из timm.
-
-Голова заменяется на `num_classes` выходов; сигмоида применяется на этапе
-loss (BCEWithLogits) / инференса, а не внутри модели.
-Также предоставляется определение целевого слоя для Grad-CAM.
-"""
+"""Построение моделей для multi-label классификации."""
 
 from __future__ import annotations
 
@@ -15,6 +7,7 @@ import torch
 import torch.nn as nn
 
 from src.constants import NUM_CLASSES
+from src.rapidnet import build_rapidnet_ti
 
 
 def build_model(
@@ -22,35 +15,40 @@ def build_model(
     num_classes: int = NUM_CLASSES,
     pretrained: bool = True,
     drop_rate: float = 0.0,
+    model_kwargs: dict | None = None,
 ) -> nn.Module:
-    """Создаёт модель timm с головой на `num_classes` логитов (например densenet121)."""
+    """Создаёт модель с головой на `num_classes` логитов."""
+    kwargs = dict(model_kwargs or {})
+    if name.lower() == "rapidnet_ti":
+        return build_rapidnet_ti(
+            num_classes=num_classes,
+            pretrained=pretrained,
+            drop_rate=drop_rate,
+        )
     model = timm.create_model(
         name,
         pretrained=pretrained,
         num_classes=num_classes,
         drop_rate=drop_rate,
+        **kwargs,
     )
     return model
 
 
 def get_gradcam_target_layer(model: nn.Module, name: str) -> nn.Module:
-    """Возвращает целевой свёрточный слой для Grad-CAM по типу архитектуры.
-
-    Для большинства CNN подходит последний нормализующий/свёрточный слой
-    перед global pooling. Здесь используется универсальная эвристика: берём
-    последний модуль Conv2d/BatchNorm2d/LayerNorm2d в графе.
-    """
+    """Возвращает целевой свёрточный слой для Grad-CAM."""
     lname = name.lower()
-    # Явные случаи для основных семейств.
     if "densenet" in lname:
         return model.features.norm5
     if "convnext" in lname:
-        # depthwise-свёртка последнего блока даёт пространственную карту NCHW.
         return model.stages[-1].blocks[-1].conv_dw
     if "efficientnet" in lname:
         return model.conv_head
+    if "rapidnet" in lname:
+        return model.backbone[-1][-1].ffn.conv.conv
+    if "pe_core" in lname:
+        return model.norm
 
-    # Универсальный фолбэк: последний Conv2d.
     last_conv: nn.Module | None = None
     for module in model.modules():
         if isinstance(module, nn.Conv2d):
@@ -60,8 +58,24 @@ def get_gradcam_target_layer(model: nn.Module, name: str) -> nn.Module:
     return last_conv
 
 
+def get_gradcam_reshape_transform(model: nn.Module, name: str):
+    """Возвращает преобразование токенов ViT в пространственную карту."""
+    if "pe_core" not in name.lower():
+        return None
+
+    height, width = model.patch_embed.grid_size
+    prefix_tokens = int(getattr(model, "num_prefix_tokens", 1))
+
+    def reshape(tokens: torch.Tensor) -> torch.Tensor:
+        spatial = tokens[:, prefix_tokens:, :]
+        spatial = spatial.reshape(tokens.size(0), height, width, tokens.size(2))
+        return spatial.permute(0, 3, 1, 2)
+
+    return reshape
+
+
 class ModelEMA:
-    """Экспоненциальное скользящее среднее весов (стабилизирует метрики)."""
+    """Экспоненциальное скользящее среднее весов."""
 
     def __init__(self, model: nn.Module, decay: float = 0.999) -> None:
         import copy

@@ -4,8 +4,8 @@
 потеря (BCE / weighted-BCE / focal), аугментации. Общие конфиги кэшируются,
 чтобы не переобучать один и тот же вариант несколько раз.
 На test считаются macro-AUROC (± TTA) и среднее по «трудным» классам.
-Архитектуры с тяжёлым CPU-fallback на MPS исключены. По умолчанию мало эпох
-для быстрого прогона; для сильных цифр увеличьте `--epochs`.
+Архитектуры с медленными операциями на MPS исключены. Число эпох задаётся
+параметром `--epochs`.
 
     python -m src.run_ablations --epochs 4
 """
@@ -13,7 +13,6 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 
 import numpy as np
 
@@ -35,26 +34,26 @@ def ablation_specs() -> list[dict]:
     """
     dn121 = {"model": {"name": "densenet121"}}
     return [
-        # (1) Архитектура при равных условиях (224px, weighted_bce, aug on).
+        # Архитектура при равных условиях.
         {"group": "1. Архитектура", "label": "densenet121",
          "overrides": _deep_merge(dn121, {"data": {"image_size": 224}, "loss": {"name": "weighted_bce"}})},
         {"group": "1. Архитектура", "label": "densenet169",
          "overrides": {"model": {"name": "densenet169"}, "data": {"image_size": 224}, "loss": {"name": "weighted_bce"}}},
         {"group": "1. Архитектура", "label": "efficientnetv2_s",
          "overrides": {"model": {"name": "efficientnetv2_rw_s"}, "data": {"image_size": 224}, "loss": {"name": "weighted_bce"}}},
-        # (2) Разрешение (densenet121, weighted_bce).
+        # Разрешение входа.
         {"group": "2. Разрешение", "label": "224px",
          "overrides": _deep_merge(dn121, {"data": {"image_size": 224}, "loss": {"name": "weighted_bce"}})},
         {"group": "2. Разрешение", "label": "256px",
          "overrides": _deep_merge(dn121, {"data": {"image_size": 256}, "loss": {"name": "weighted_bce"}})},
-        # (3) Функция потерь (densenet121, 224px).
+        # Функция потерь.
         {"group": "3. Loss", "label": "bce",
          "overrides": _deep_merge(dn121, {"data": {"image_size": 224}, "loss": {"name": "bce"}})},
         {"group": "3. Loss", "label": "weighted_bce",
          "overrides": _deep_merge(dn121, {"data": {"image_size": 224}, "loss": {"name": "weighted_bce"}})},
         {"group": "3. Loss", "label": "focal",
          "overrides": _deep_merge(dn121, {"data": {"image_size": 224}, "loss": {"name": "focal"}})},
-        # (4) Аугментации (densenet121, 224px, weighted_bce).
+        # Аугментации.
         {"group": "4. Аугментации", "label": "aug_off",
          "overrides": _deep_merge(dn121, {"data": {"image_size": 224, "augment": False}, "loss": {"name": "weighted_bce"}})},
         {"group": "4. Аугментации", "label": "aug_on",
@@ -115,7 +114,6 @@ def main() -> None:
 
         rows.append({"group": spec["group"], "label": spec["label"], **cache[key]})
 
-    # Сводная таблица.
     lines = ["# Абляционное исследование\n", f"Эпох на прогон: {args.epochs}. "
              f"Уникальных обученных конфигов: {len(cache)} (общие конфиги кэшируются).\n"]
     lines.append("| Группа | Вариант | Arch | Size | Loss | Aug | macroAUROC | +TTA | hard-mean |")

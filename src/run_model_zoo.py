@@ -1,7 +1,4 @@
-"""Обучение и оценка реестра архитектур на одинаковых условиях.
-
-Сравнивает разные семейства моделей на одном split, предобработке, потере,
-аугментации и коде метрик — честное сравнение без смены протокола.
+"""Обучение и оценка архитектур на одинаковых условиях.
 
     python -m src.run_model_zoo --epochs 5 --device auto --tta --n-boot 200
 """
@@ -14,7 +11,7 @@ from pathlib import Path
 import torch
 
 from src.evaluate import compare_checkpoints, evaluate_checkpoint
-from src.model_zoo import selected_specs, write_model_zoo_report
+from src.model_zoo import selected_specs
 from src.train import run_training
 from src.utils import _deep_merge, get_device, load_config, resolve_path
 
@@ -27,13 +24,14 @@ def build_zoo_config(
     batch_size: int,
     pretrained: bool,
 ) -> dict:
-    """Собирает конфиг честного сравнения на основе общего base-конфига."""
+    """Собирает конфиг сравнения на основе общих параметров."""
     overrides = {
-        "run_name": f"zoo_{spec.slug}",
+        "run_name": Path(spec.checkpoint_path).stem,
         "model": {
             "name": spec.timm_name,
             "pretrained": pretrained,
             "drop_rate": spec.drop_rate,
+            "kwargs": dict(spec.model_kwargs),
         },
         "data": {
             "image_size": image_size,
@@ -52,7 +50,7 @@ def build_zoo_config(
 
 
 def checkpoint_path(spec) -> Path:
-    return resolve_path("models") / f"zoo_{spec.slug}.pt"
+    return resolve_path(spec.checkpoint_path)
 
 
 def rank_on_validation(
@@ -91,16 +89,15 @@ def main() -> None:
     parser.add_argument("--sort-by", default="auroc_macro")
     args = parser.parse_args()
 
-    base_cfg = load_config(resolve_path("configs/base.yaml"))
     specs = selected_specs(only=args.only, limit=args.limit)
     if not specs:
         raise SystemExit("Не выбрано ни одной архитектуры.")
 
-    write_model_zoo_report(resolve_path("reports/model_zoo.md"), pretrained=args.pretrained)
     device = get_device(args.device)
     ckpts: list[Path] = []
 
     for spec in specs:
+        base_cfg = load_config(resolve_path(spec.config_path))
         ckpt = checkpoint_path(spec)
         if ckpt.exists() and not args.retrain:
             print(f"[пропуск] {ckpt} уже существует; для переобучения используйте --retrain.")

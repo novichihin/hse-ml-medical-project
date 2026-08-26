@@ -119,15 +119,17 @@ def load_ensemble_demo_data(path: Path = DEMO_DATA_PATH) -> dict:
     if not path.exists():
         raise FileNotFoundError(
             "Нет данных ансамблевого демо. Запустите python -m "
-            "src.run_ensemble_study --no-tta-fallback."
+            "src.run_ensemble_study."
         )
     data = json.loads(path.read_text(encoding="utf-8"))
     required = {"source", "models", "methods", "metrics", "consensus", "showcase_cases"}
     missing = sorted(required - data.keys())
     if missing:
         raise ValueError("В данных ансамбля отсутствуют поля: " + ", ".join(missing))
-    if len(data["models"]) != 5 or len(data["showcase_cases"]) != 5:
-        raise ValueError("Для демо нужны пять моделей и пять показательных случаев.")
+    if len(data["models"]) < 3 or len(data["showcase_cases"]) != 5:
+        raise ValueError("Для демо нужны минимум три модели и пять случаев.")
+    if any(len(case["models"]) != len(data["models"]) for case in data["showcase_cases"]):
+        raise ValueError("Число голосов в примерах не совпадает с числом моделей.")
     return data
 
 
@@ -226,14 +228,17 @@ def _metric_cards(data: dict) -> str:
             else _percent(metric["baseline"])
         )
         if is_auroc:
-            delta = f"+{_decimal(metric['absolute_delta'])}"
+            delta = f"{metric['absolute_delta']:+.4f}".replace(".", ",")
         else:
-            percentage_points = f"{metric['absolute_delta'] * 100:.1f}".replace(
-                ".", ","
+            percentage_points = (
+                f"{metric['absolute_delta'] * 100:+.1f}".replace(".", ",")
+            )
+            relative_delta = (
+                f"{metric['relative_delta'] * 100:+.0f}".replace(".", ",")
             )
             delta = (
-                f"+{percentage_points} п.п. · "
-                f"+{metric['relative_delta'] * 100:.0f}% относительно"
+                f"{percentage_points} п.п. · "
+                f"{relative_delta}% относительно"
             )
         cards.append(
             "<div class='metric-card'>"
@@ -265,10 +270,32 @@ def _models_table(data: dict) -> pd.DataFrame:
         [
             {
                 "Модель": item["display_name"],
+                "Год": item.get("year", "—"),
                 "Архитектура": item["architecture"],
                 "Вход": f"{item['image_size']} px",
+                "Top-3 по val": "Да" if item.get("selected_top3") else "Нет",
+                "Top-5 по val": "Да" if item.get("selected_top5") else "Нет",
             }
             for item in data["models"]
+        ]
+    )
+
+
+def _consensus_table(data: dict) -> pd.DataFrame:
+    model_count = int(data["source"]["model_count"])
+    return pd.DataFrame(
+        [
+            {
+                "Согласие": (
+                    f"{item['agreement']} из {model_count}"
+                    + (" (ничья)" if item.get("tie") else "")
+                ),
+                "Решений «нет»": item.get("negative_decisions", 0),
+                "Решений «да»": item.get("positive_decisions", 0),
+                "Бинарных решений": item["count"],
+                "Доля верных": _percent(item["accuracy"]),
+            }
+            for item in data["consensus"]
         ]
     )
 
@@ -297,13 +324,16 @@ def render_showcase(case_label: str):
     majority = "да" if case["majority"] else "нет"
     expert = "да" if case["expert"] else "нет"
     classwise = "да" if case["classwise_vote"] else "нет"
+    model_count = int(ENSEMBLE_DATA["source"]["model_count"])
     summary = (
         f"<div class='case-summary'><strong>{case['scenario']}</strong><br>"
         f"Класс: <strong>{case['class']}</strong>. Истина: <strong>{truth}</strong>.<br>"
-        f"Большинство 3/5: <strong>{majority}</strong> "
-        f"({case['votes_positive']} положительных голосов). "
+        f"Итоговое большинство 2/3: <strong>{majority}</strong> "
+        f"(голоса «да»: {case['top3_votes_positive']} из 3). "
+        f"Среди всех {model_count} моделей: {case['votes_positive']} голосов «да». "
         f"Классовый эксперт {case['expert_display_name']}: <strong>{expert}</strong>. "
-        f"Поклассовое правило {case['classwise_k']}/5: <strong>{classwise}</strong>."
+        f"Поклассовое правило {case['classwise_k']}/{model_count}: "
+        f"<strong>{classwise}</strong>."
         "</div>"
     )
     return str(image_path), pd.DataFrame(rows), summary
@@ -322,6 +352,17 @@ def update_showcase(case_label: str):
 
 def build_interface() -> gr.Blocks:
     source = ENSEMBLE_DATA["source"]
+    ranking_method = next(
+        item["ensemble_method"]
+        for item in ENSEMBLE_DATA["metrics"]
+        if item["name"] == "Macro-AUROC"
+    )
+    decision_method = next(
+        item["ensemble_method"]
+        for item in ENSEMBLE_DATA["metrics"]
+        if item["name"] == "Micro-F1"
+    )
+    unanimous = ENSEMBLE_DATA["consensus"][-1]
     initial_image, initial_votes, initial_summary = render_showcase(CASE_LABELS[0])
     theme = gr.themes.Base(
         primary_hue=gr.themes.colors.teal,
@@ -337,7 +378,8 @@ def build_interface() -> gr.Blocks:
         gr.HTML("<div class='app-kicker'>NIH ChestX-ray14 · исследовательское демо</div>")
         gr.Markdown("# Ансамбль моделей для анализа рентгенограмм")
         gr.HTML(
-            "<div class='app-subtitle'>Пять готовых моделей, шесть способов "
+            f"<div class='app-subtitle'>{source['model_count']} готовых моделей, "
+            "шесть способов "
             "объединения. Параметры зафиксированы на val, результаты рассчитаны "
             f"на test: {source['samples']} снимков, {source['classes']} патологий.</div>"
         )
@@ -346,9 +388,10 @@ def build_interface() -> gr.Blocks:
             with gr.Tab("Ансамблевое исследование"):
                 gr.HTML(_metric_cards(ENSEMBLE_DATA))
                 gr.HTML(
-                    "<div class='result-note'><strong>Итог:</strong> усреднение "
-                    "лучше для ранжирования вероятностей, а поклассовое голосование "
-                    "лучше для окончательного набора бинарных решений.</div>"
+                    "<div class='result-note'><strong>Итог:</strong> для "
+                    f"ранжирования выбран метод «{ranking_method}», для бинарных "
+                    f"решений — «{decision_method}». Оба правила зафиксированы "
+                    "по результатам val.</div>"
                 )
 
                 with gr.Row(equal_height=False):
@@ -361,13 +404,32 @@ def build_interface() -> gr.Blocks:
                             label=None,
                         )
                     with gr.Column(scale=2):
-                        gr.Markdown("## Состав ансамбля")
+                        gr.Markdown("## Проверенные модели")
                         gr.Dataframe(
                             value=_models_table(ENSEMBLE_DATA),
                             interactive=False,
                             wrap=True,
                             label=None,
                         )
+
+                gr.Markdown(
+                    f"## Надёжность согласия {source['model_count']} моделей"
+                )
+                gr.Dataframe(
+                    value=_consensus_table(ENSEMBLE_DATA),
+                    interactive=False,
+                    wrap=True,
+                    label="Корректность бинарных решений снимок × патология",
+                )
+                gr.Markdown(
+                    "Строка с половиной голосов обозначает ничью. Строгое "
+                    "большинство не принимает положительное решение, а экспертный "
+                    "каскад передаёт такой случай классовому эксперту. "
+                    f"В строке {source['model_count']}/{source['model_count']} "
+                    f"получено {unanimous.get('positive_decisions', 0)} решений «да» "
+                    f"и {unanimous.get('negative_decisions', 0)} решений «нет», "
+                    "поэтому она описывает только наблюдавшееся направление голосов."
+                )
 
                 gr.Markdown("## Показательные разногласия моделей")
                 case_selector = gr.Dropdown(
@@ -391,7 +453,10 @@ def build_interface() -> gr.Blocks:
                             value=initial_votes,
                             interactive=False,
                             wrap=True,
-                            label="Оценки и голоса пяти моделей",
+                            label=(
+                                "Оценки и голоса "
+                                f"{source['model_count']} моделей"
+                            ),
                         )
                 case_selector.change(
                     update_showcase,

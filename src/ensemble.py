@@ -145,27 +145,26 @@ def expert_cascade(
     model_thresholds: np.ndarray,
     expert_indices: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Передаёт спорные решения 2/5 и 3/5 поклассовому эксперту.
+    """Передаёт спорные решения поклассовому эксперту.
 
-    При 4/5 или 5/5 голосах за класс каскад выдаёт положительное решение, при
-    0/5 или 1/5 — отрицательное. В остальных случаях используется непрерывная
-    оценка выбранной на val модели-эксперта.
+    Согласие всех моделей или всех, кроме одной, считается достаточным.
+    Остальные случаи, включая ничью в чётном ансамбле, решает эксперт.
     """
     scores = np.asarray(model_scores, dtype=float)
     votes = binary_votes(scores, model_thresholds)
-    if votes.shape[0] != 5:
-        raise ValueError("Каскад рассчитан на ансамбль из пяти моделей.")
+    if votes.shape[0] < 3:
+        raise ValueError("Для экспертного каскада нужны минимум три модели.")
     counts = votes.sum(axis=0)
     expert_score = combine_class_experts(scores, expert_indices)
     output = expert_score.copy()
     output[counts <= 1] = 0.0
-    output[counts >= 4] = 1.0
+    output[counts >= votes.shape[0] - 1] = 1.0
     thresholds = class_expert_thresholds(model_thresholds, expert_indices)
     return output, thresholds
 
 
 def _to_logits(scores: np.ndarray) -> np.ndarray:
-    # Логиты стабильнее вероятностей как признаки для logistic stacking.
+    # Логиты используются как признаки для логистического стекинга.
     clipped = np.clip(scores, 1e-5, 1 - 1e-5)
     return np.log(clipped / (1 - clipped))
 
@@ -279,7 +278,7 @@ def pairwise_disagreement(votes: np.ndarray) -> np.ndarray:
 
 
 def consensus_summary(y_true: np.ndarray, votes: np.ndarray) -> list[dict[str, float]]:
-    """Точность решения большинства при силе согласия 3/5, 4/5 и 5/5."""
+    """Точность строгого большинства при разных уровнях согласия."""
     y = np.asarray(y_true, dtype=int)
     votes = np.asarray(votes, dtype=int)
     if votes.ndim != 3 or y.shape != votes.shape[1:]:
@@ -288,13 +287,19 @@ def consensus_summary(y_true: np.ndarray, votes: np.ndarray) -> list[dict[str, f
     strength = np.maximum(counts, votes.shape[0] - counts)
     majority = (counts >= (votes.shape[0] // 2 + 1)).astype(int)
     rows: list[dict[str, float]] = []
-    for level in range(votes.shape[0] // 2 + 1, votes.shape[0] + 1):
+    first_level = votes.shape[0] // 2 if votes.shape[0] % 2 == 0 else votes.shape[0] // 2 + 1
+    for level in range(first_level, votes.shape[0] + 1):
         mask = strength == level
+        negative_decisions = mask & (majority == 0)
+        positive_decisions = mask & (majority == 1)
         rows.append(
             {
                 "agreement": level,
                 "count": int(mask.sum()),
                 "accuracy": float(np.mean(majority[mask] == y[mask])) if mask.any() else float("nan"),
+                "tie": bool(votes.shape[0] % 2 == 0 and level == votes.shape[0] // 2),
+                "negative_decisions": int(negative_decisions.sum()),
+                "positive_decisions": int(positive_decisions.sum()),
             }
         )
     return rows

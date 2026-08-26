@@ -15,6 +15,7 @@ data/processed/
 models/*.pt
 models/*.pth
 models/*.ckpt
+models/pretrained/
 
 # Logs / reports artifacts
 logs/

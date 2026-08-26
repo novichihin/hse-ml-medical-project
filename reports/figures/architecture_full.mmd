@@ -7,17 +7,17 @@ flowchart TB
 
   subgraph singleModels ["2. Одиночные модели"]
     split --> zoo["Сравнение архитектур и абляции"]
-    zoo --> baseln["DenseNet-121 baseline"]
-    zoo --> best["DenseNet-169 улучшенная"]
-    zoo --> other["EfficientNetV2-S и варианты"]
+    zoo --> dense["DenseNet-121 / DenseNet-169"]
+    zoo --> effnet["EfficientNetV2-S"]
+    zoo --> modern["MambaOut-Femto / RapidNet-Ti / PE-Core-T/16 (2025)"]
   end
 
   subgraph ensembleLayer ["3. Ансамбль без дообучения"]
-    baseln --> pred["5 векторов вероятностей по 14 классам"]
-    best --> pred
-    other --> pred
+    dense --> pred["5 векторов вероятностей по 14 классам"]
+    effnet --> pred
+    modern --> pred
     pred --> meanRule["Усреднение вероятностей"]
-    pred --> voteRule["Поклассовое голосование k из 5"]
+    pred --> voteRule["Большинство 2 из 3"]
     meanRule --> aurocOut["Ранжирование: Macro-AUROC"]
     voteRule --> f1Out["Бинарные ответы: F1, exact-match"]
   end

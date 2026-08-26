@@ -16,7 +16,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
 def set_seed(seed: int = 42, deterministic: bool = True) -> None:
-    """Фиксирует seed во всех источниках случайности для воспроизводимости."""
+    """Фиксирует генераторы случайных чисел."""
     os.environ["PYTHONHASHSEED"] = str(seed)
     random.seed(seed)
     np.random.seed(seed)
@@ -24,8 +24,7 @@ def set_seed(seed: int = 42, deterministic: bool = True) -> None:
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
     if deterministic:
-        # На MPS/CPU полностью детерминированный режим не гарантируется,
-        # но фиксация seed даёт стабильное поведение между запусками.
+        # На MPS и CPU полная детерминированность не гарантируется.
         torch.backends.cudnn.deterministic = True
         torch.backends.cudnn.benchmark = False
 
@@ -56,7 +55,7 @@ def load_config(path: str | Path) -> dict[str, Any]:
 
 
 def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
-    """Рекурсивно сливает два словаря (override имеет приоритет)."""
+    """Рекурсивно сливает словари с приоритетом новых значений."""
     result = dict(base)
     for key, value in override.items():
         if key in result and isinstance(result[key], dict) and isinstance(value, dict):
@@ -79,7 +78,7 @@ def count_parameters(model: torch.nn.Module) -> int:
 
 @dataclass
 class AverageMeter:
-    """Скользящее среднее (для отслеживания loss в цикле обучения)."""
+    """Среднее значение функции потерь."""
 
     total: float = 0.0
     count: int = 0

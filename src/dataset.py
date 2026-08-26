@@ -24,7 +24,13 @@ from src.constants import IMAGENET_MEAN, IMAGENET_STD, PATHOLOGIES
 from src.utils import resolve_path
 
 
-def build_transforms(size: int, train: bool, augment: bool = True) -> A.Compose:
+def build_transforms(
+    size: int,
+    train: bool,
+    augment: bool = True,
+    mean: tuple[float, float, float] | list[float] = IMAGENET_MEAN,
+    std: tuple[float, float, float] | list[float] = IMAGENET_STD,
+) -> A.Compose:
     """Возвращает albumentations-пайплайн.
 
     Train (augment=True): h-flip, лёгкие shift/scale/rotate, яркость/контраст,
@@ -46,14 +52,14 @@ def build_transforms(size: int, train: bool, augment: bool = True) -> A.Compose:
                     brightness_limit=0.15, contrast_limit=0.15, p=0.5
                 ),
                 A.CLAHE(clip_limit=2.0, p=0.2),
-                A.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
+                A.Normalize(mean=mean, std=std),
                 ToTensorV2(),
             ]
         )
     return A.Compose(
         [
             A.Resize(size, size),
-            A.Normalize(mean=IMAGENET_MEAN, std=IMAGENET_STD),
+            A.Normalize(mean=mean, std=std),
             ToTensorV2(),
         ]
     )
@@ -81,7 +87,7 @@ class ChestXrayDataset(Dataset):
     def __getitem__(self, idx: int):
         image_index = self.df.loc[idx, "Image Index"]
         path = self.images_dir / image_index
-        # grayscale -> 3 канала (для ImageNet-предобученных сетей).
+        # Серый снимок приводится к трём каналам для ImageNet-весов.
         img = np.array(Image.open(path).convert("L"))
         img = np.stack([img, img, img], axis=-1)
         img = self.transforms(image=img)["image"]
@@ -136,6 +142,8 @@ def build_dataloaders(cfg: dict) -> tuple[DataLoader, DataLoader, DataLoader]:
     num_workers = data_cfg.get("num_workers", 2)
     augment = data_cfg.get("augment", True)
     use_sampler = data_cfg.get("weighted_sampler", False)
+    mean = data_cfg.get("mean", IMAGENET_MEAN)
+    std = data_cfg.get("std", IMAGENET_STD)
     images_dir = resolve_path(data_cfg.get("images_dir", "data/processed/images"))
 
     train_df = _read_split("train")
@@ -143,13 +151,15 @@ def build_dataloaders(cfg: dict) -> tuple[DataLoader, DataLoader, DataLoader]:
     test_df = _read_split("test")
 
     train_ds = ChestXrayDataset(
-        train_df, images_dir, build_transforms(size, train=True, augment=augment)
+        train_df,
+        images_dir,
+        build_transforms(size, train=True, augment=augment, mean=mean, std=std),
     )
     val_ds = ChestXrayDataset(
-        val_df, images_dir, build_transforms(size, train=False)
+        val_df, images_dir, build_transforms(size, train=False, mean=mean, std=std)
     )
     test_ds = ChestXrayDataset(
-        test_df, images_dir, build_transforms(size, train=False)
+        test_df, images_dir, build_transforms(size, train=False, mean=mean, std=std)
     )
 
     sampler = make_weighted_sampler(train_df) if use_sampler else None

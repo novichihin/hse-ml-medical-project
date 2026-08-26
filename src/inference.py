@@ -14,7 +14,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from src.constants import DISCLAIMER, PATHOLOGIES
+from src.constants import DISCLAIMER, IMAGENET_MEAN, IMAGENET_STD, PATHOLOGIES
 from src.dataset import build_transforms
 from src.gradcam import compute_gradcam, overlay_heatmap, _denormalize
 from src.model import build_model
@@ -44,10 +44,23 @@ class Predictor:
         self.image_size = ckpt["image_size"]
         self.class_names = ckpt.get("class_names", PATHOLOGIES)
         self.thresholds = np.array(ckpt.get("thresholds", [0.5] * len(self.class_names)))
-        self.model = build_model(self.arch, num_classes=len(self.class_names), pretrained=False)
+        self.model = build_model(
+            self.arch,
+            num_classes=len(self.class_names),
+            pretrained=False,
+            model_kwargs=ckpt.get("model_kwargs"),
+        )
         self.model.load_state_dict(ckpt["model_state"])
         self.model.to(self.device).eval()
-        self.transform = build_transforms(self.image_size, train=False)
+        normalization = ckpt.get("normalization", {})
+        self.mean = normalization.get("mean", IMAGENET_MEAN)
+        self.std = normalization.get("std", IMAGENET_STD)
+        self.transform = build_transforms(
+            self.image_size,
+            train=False,
+            mean=self.mean,
+            std=self.std,
+        )
 
     def _preprocess(self, image: Image.Image) -> torch.Tensor:
         arr = np.stack([np.array(image.convert("L"))] * 3, axis=-1)
@@ -91,7 +104,9 @@ class Predictor:
                 top_idx = int(np.argmax(probs))
             gradcam_cls = self.class_names[top_idx]
             heatmap = compute_gradcam(self.model, self.arch, tensor, top_idx, self.device)
-            gradcam_img = overlay_heatmap(_denormalize(tensor), heatmap)
+            gradcam_img = overlay_heatmap(
+                _denormalize(tensor, self.mean, self.std), heatmap
+            )
 
         return PredictionResult(
             probs=prob_dict,
@@ -121,14 +136,16 @@ class Predictor:
 
 
 def find_default_checkpoint() -> Path | None:
-    """Ищет лучший доступный чекпойнт (improved → baseline)."""
+    """Ищет основной доступный чекпойнт."""
     from src.utils import resolve_path
 
     models_dir = resolve_path("models")
     for name in (
         "improved_densenet169.pt",
+        "modern_mambaout_femto.pt",
+        "modern_rapidnet_ti.pt",
+        "modern_pe_core_tiny.pt",
         "improved_effnetv2_s.pt",
-        "improved_convnext_tiny.pt",
         "baseline_densenet121.pt",
     ):
         p = models_dir / name

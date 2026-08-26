@@ -1,4 +1,4 @@
-# Baseline — воспроизведение эталона CheXNet (DenseNet-121, 224px, weighted BCE).
+# Контрольная модель DenseNet-121 (2017).
 _base_: base.yaml
 run_name: baseline_densenet121
 
